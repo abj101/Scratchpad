@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest installed Xcode
+        run: |
+          XCODE=$(python3 - <<'PY'
+          import glob
+          import re
+          import subprocess
+
+          def version(path):
+              output = subprocess.check_output([f"{path}/Contents/Developer/usr/bin/xcodebuild", "-version"], text=True)
+              return tuple(map(int, re.search(r"Xcode (\d+(?:\.\d+)*)", output).group(1).split(".")))
+
+          print(max(glob.glob("/Applications/Xcode*.app"), key=version))
+          PY
+          )
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+      - name: Test CanvasKit
+        run: swift test
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build app
+        run: |
+          xcodegen generate
+          xcodebuild -project Scratchpad.xcodeproj -scheme Scratchpad -configuration Release -derivedDataPath build build

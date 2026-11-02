@@ -1,5 +1,5 @@
 import Foundation
-#if canImport(PencilKit)
+#if canImport(PencilKit) && compiler(>=6.4)
 import PencilKit
 #endif
 
@@ -30,7 +30,7 @@ public enum HandwritingRecognizers {
     /// The shared PencilKit recognizer on macOS 27+ (all callers share one
     /// queue of calls), else nil.
     public static func system() -> HandwritingRecognizer? {
-        #if canImport(PencilKit)
+        #if canImport(PencilKit) && compiler(>=6.4)
         if #available(macOS 27, *) { return PencilKitHandwritingRecognizer.shared }
         #endif
         return nil
@@ -38,14 +38,14 @@ public enum HandwritingRecognizers {
 
     /// `PKStrokeRecognizer.recognitionVersion`, or 0 without a system recognizer.
     public static var systemVersion: Int {
-        #if canImport(PencilKit)
+        #if canImport(PencilKit) && compiler(>=6.4)
         if #available(macOS 27, *) { return PencilKitHandwritingRecognizer.version }
         #endif
         return 0
     }
 }
 
-#if canImport(PencilKit)
+#if canImport(PencilKit) && compiler(>=6.4)
 /// `PKStrokeRecognizer` over strokes scaled to paper size by `InkNormalization`.
 /// One recognizer instance; each call replaces its drawing, so calls are
 /// chained (about 1 s each).

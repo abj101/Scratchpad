@@ -381,7 +381,9 @@ public enum ScribePolish {
         let tag = NSSpellChecker.uniqueSpellDocumentTag()
         defer { checker.closeSpellDocument(withTag: tag) }
         var options: [NSSpellChecker.OptionKey: Any] = [:]
+        #if compiler(>=6.4)
         if #available(macOS 27, *) { options[.waitForAllGrammarCheckingResultsKey] = true }
+        #endif
         let results = checker.check(full, range: NSRange(location: 0, length: (full as NSString).length),
                                     types: NSTextCheckingResult.CheckingType([.spelling, .correction, .grammar]).rawValue, options: options,
                                     inSpellDocumentWithTag: tag, orthography: nil, wordCount: nil)
