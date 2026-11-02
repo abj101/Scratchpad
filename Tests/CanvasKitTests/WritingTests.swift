@@ -15,6 +15,15 @@ final class WritingLayoutTests: XCTestCase {
         }
     }
 
+    func test_writingPanel_capsWidthAndShrinksWithCanvasWithoutDistortingInk() {
+        let world = CGSize(width: 160, height: 100)
+        for available: CGFloat in [900, 520, 320, 180, 0] {
+            let size = WritingLayout.panelSize(world: world, availableWidth: available)
+            XCTAssertEqual(size.width, min(available, WritingLayout.panelWidth))
+            XCTAssertEqual(size.height, size.width * world.height / world.width)
+        }
+    }
+
     private let acc: CGFloat = 1e-9
 
     private func assertRect(_ a: CGRect, _ b: CGRect, file: StaticString = #filePath, line: UInt = #line) {
@@ -116,6 +125,35 @@ import XCTest
 @testable import CanvasKit
 
 @MainActor final class WritingPanelTests: XCTestCase {
+    func test_writingPanel_reopeningInsideCanvas_restoresOpacity() throws {
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let note = makeOffscreenWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 700)))
+        note.setFrame(NSRect(x: screen.minX + 20, y: screen.minY + 20, width: 700, height: 700), display: false)
+        let panel = WritingPanelWindow()
+        panel.ignoresMouseEvents = true
+        defer { panel.hide(); note.close() }
+        let size = NSSize(width: 544, height: 200)
+        panel.show(beside: note, size: size, placement: .attached)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        panel.hide()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        XCTAssertEqual(panel.alphaValue, 0)
+        panel.show(beside: note, size: size, placement: .attached)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 1, "Reattaching must restore opacity even if AppKit already ordered the child in")
+
+        // A resize can briefly hide and re-show the area before its fade finishes.
+        panel.hide()
+        panel.show(beside: note, size: size, placement: .attached)
+        note.setFrameOrigin(NSPoint(x: note.frame.minX + 20, y: note.frame.minY))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        let anchor = WritingPanelWindow.defaultTopLeft(size: size, placement: .attached,
+                                                       in: screen, noteFrame: note.frame)
+        XCTAssertEqual(panel.frame.minX, anchor.x, accuracy: 1)
+        XCTAssertEqual(panel.alphaValue, 1)
+    }
+
     func test_writingPanel_screenPlacements_ignoreNoteFrame() {
         let screen = NSRect(x: -1920, y: 100, width: 1920, height: 1080)
         let size = NSSize(width: 544, height: 200)
@@ -137,13 +175,14 @@ import XCTest
         }
     }
 
-    func test_writingPanel_attachedPlacement_usesNoteWhenTallAndWideEnough() {
+    func test_writingPanel_attachedPlacement_dependsOnlyOnHeight() {
         let screen = NSRect(x: -1920, y: 100, width: 1920, height: 1080)
         let size = NSSize(width: 544, height: 200)
         let inset = WritingLayout.panelMargin - WritingPanelWindow.padding
         let cases: [(CGFloat, CGFloat, Bool)] = [
             (900, 599, false), (900, 600, true),
-            (size.width + 2 * inset - 1, 700, false), (size.width + 2 * inset, 700, true),
+            (size.width + 2 * inset - 1, 700, true), (size.width + 2 * inset, 700, true),
+            (300, 700, true),
         ]
         for (width, height, fits) in cases {
             let note = NSRect(x: -1500, y: 500, width: width, height: height)
@@ -154,7 +193,7 @@ import XCTest
                 ? note.minY + WritingLayout.panelBottomInset - WritingPanelWindow.padding + size.height
                 : note.minY - WritingLayout.panelMargin + WritingPanelWindow.padding
             XCTAssertEqual(anchor.y, expectedY, "\(width) × \(height)")
-            if fits {
+            if fits && width >= size.width {
                 XCTAssertTrue(note.contains(NSRect(x: anchor.x, y: anchor.y - size.height,
                                                    width: size.width, height: size.height)))
             }

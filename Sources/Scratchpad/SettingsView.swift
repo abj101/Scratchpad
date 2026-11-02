@@ -30,6 +30,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @AppStorage("showToolbarShortcutLabels") private var showToolbarShortcutLabels = false
     @AppStorage("toolbarEdge") private var toolbarEdge = "left"
+    @AppStorage("alwaysShowTools") private var alwaysShowTools = false
     @AppStorage("alwaysShowBorder") private var alwaysShowBorder = false
     @AppStorage(Summon.overFullScreenKey) private var showOverFullScreen = true
     @ObservedObject var appState: AppState
@@ -164,6 +165,8 @@ struct SettingsView: View {
                 Text("Right").tag("right")
             }
             .help("Which canvas edge the tool bar sits on; it appears when the pointer nears that edge")
+            Toggle("Always show tools", isOn: $alwaysShowTools)
+                .help("Keep the tool bar visible without hovering near its edge")
             Toggle("Always show window border", isOn: $alwaysShowBorder)
                 .help("Keep the glass border and window buttons visible instead of showing them on hover")
             Toggle("Infinite canvas", isOn: Binding(

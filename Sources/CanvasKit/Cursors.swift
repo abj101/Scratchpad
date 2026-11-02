@@ -18,11 +18,17 @@ open class ArrowCursorView: NSView {
 
     /// Whether `rect` (in `window`'s content view) touches any chrome on screen.
     static func covers(_ rect: NSRect, in window: NSWindow) -> Bool {
-        guard let content = window.contentView else { return false }
-        return all.allObjects.contains {
-            $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: content).intersects(rect)
+        regions(in: window).contains { $0.intersects(rect) }
+    }
+
+    static func regions(in window: NSWindow) -> [NSRect] {
+        guard let content = window.contentView else { return [] }
+        return all.allObjects.compactMap {
+            guard $0.window === window, !$0.isHiddenOrHasHiddenAncestor else { return nil }
+            return $0.convert($0.bounds, to: content)
         }
     }
+
 }
 
 // MARK: - SwiftUI host
@@ -86,14 +92,34 @@ enum Cursors {
         return NSCursor(image: image, hotSpot: hotspot)
     }()
 
-    /// A circular outline cursor for the eraser, drawn at `radius` screen points
-    /// so the ring matches the eraser disc exactly.
-    static func eraser(radius: CGFloat) -> NSCursor {
+    /// Cross-fade in the last 24 screen points, independent of eraser size or pointer speed.
+    static func eraserArrowFraction(distance: CGFloat) -> CGFloat {
+        let t = min(1, max(0, 1 - distance / 24))
+        return t * t * (3 - 2 * t)
+    }
+
+    /// The eraser disc at its screen radius, clipped behind chrome and blended with the native arrow.
+    static func eraser(radius: CGFloat, clip: NSRect? = nil,
+                       excluding: [NSRect] = [], arrowFraction: CGFloat = 0) -> NSCursor {
         let r = max(radius, 2)
         let pad: CGFloat = 2
-        let side = r * 2 + pad * 2
-        let center = NSPoint(x: side / 2, y: side / 2)
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
+        let arrow = NSCursor.arrow
+        let center = NSPoint(x: max(r + pad, arrow.hotSpot.x), y: max(r + pad, arrow.hotSpot.y))
+        let size = NSSize(width: max(center.x + r + pad, center.x + arrow.image.size.width - arrow.hotSpot.x),
+                          height: max(center.y + r + pad, center.y + arrow.image.size.height - arrow.hotSpot.y))
+        let image = NSImage(size: size, flipped: true) { _ in
+            NSGraphicsContext.saveGraphicsState()
+            if let clip { NSBezierPath(rect: clip.offsetBy(dx: center.x, dy: center.y)).addClip() }
+            // Subtract each control region separately, including overlapping regions.
+            for region in excluding {
+                let mask = NSBezierPath(rect: NSRect(origin: .zero, size: size))
+                mask.appendRect(region.offsetBy(dx: center.x, dy: center.y))
+                mask.windingRule = .evenOdd
+                mask.addClip()
+            }
+            let context = NSGraphicsContext.current?.cgContext
+            context?.setAlpha(1 - arrowFraction)
+            context?.beginTransparencyLayer(auxiliaryInfo: nil)
             let rect = NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
             NSColor.black.withAlphaComponent(0.35).setStroke()
             let outer = NSBezierPath(ovalIn: rect.insetBy(dx: -0.5, dy: -0.5))
@@ -103,6 +129,33 @@ enum Cursors {
             let inner = NSBezierPath(ovalIn: rect)
             inner.lineWidth = 1
             inner.stroke()
+            // Feather the ring's mask over 12 screen points. Nested translucent cutouts
+            // accumulate to a gradual fade without blurring the ring or the arrow.
+            context?.setBlendMode(.destinationOut)
+            for inset in 1...12 {
+                NSColor.black.withAlphaComponent(1 / CGFloat(inset + 1)).setFill()
+                if let clip {
+                    let mask = NSBezierPath(rect: NSRect(origin: .zero, size: size))
+                    let interior = clip.insetBy(dx: CGFloat(inset), dy: CGFloat(inset))
+                    if !interior.isEmpty { mask.appendRect(interior.offsetBy(dx: center.x, dy: center.y)) }
+                    mask.windingRule = .evenOdd
+                    mask.fill()
+                }
+                for region in excluding {
+                    NSBezierPath(rect: region.insetBy(dx: -CGFloat(inset), dy: -CGFloat(inset))
+                        .offsetBy(dx: center.x, dy: center.y)).fill()
+                }
+            }
+            context?.setBlendMode(.normal)
+            context?.endTransparencyLayer()
+            NSGraphicsContext.restoreGraphicsState()
+            if arrowFraction > 0 {
+                let arrow = NSCursor.arrow
+                arrow.image.draw(in: NSRect(origin: NSPoint(x: center.x - arrow.hotSpot.x,
+                                                            y: center.y - arrow.hotSpot.y), size: arrow.image.size),
+                                 from: .zero, operation: .sourceOver, fraction: arrowFraction,
+                                 respectFlipped: true, hints: nil)
+            }
             return true
         }
         return NSCursor(image: image, hotSpot: center)

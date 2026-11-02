@@ -69,7 +69,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private var eraserCursorRadius: CGFloat = 0
     private var eraserCursorTarget: CGFloat = 0
     private var eraserCursorAnimation: Timer?
-    private var eraserCursorCache: [Int: NSCursor] = [:]
+    private var eraserCursorCache: [[Int]: NSCursor] = [:]
     private var lastMagnification: CGFloat = 0
     /// Magnification the visible region was last fully redrawn at. Zooming
     /// rescales existing tiles, so grid dots, outlines and LOD paths go stale
@@ -5167,13 +5167,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         if ArrowCursorView.covers(NSRect(origin: point, size: .zero).insetBy(dx: -0.5, dy: -0.5), in: window) { return .arrow }
         if let editor = activeEquationEditor, hit.isDescendant(of: editor) { return nil }
         if case .pan = gesture { return nil }
-        // The ring hands over to the arrow as soon as its rim, not its center, would leave the
-        // canvas (window edge) or reach chrome, so it never bleeds outside.
-        if inputTool == .eraser, !settings.isToolMenuPresented {
-            let r = eraserCursorRadius > 0 ? eraserCursorRadius : eraserScreenRadius
-            let ring = NSRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
-            if !content.bounds.contains(ring) || ArrowCursorView.covers(ring, in: window) { return .arrow }
-        }
         if hit !== self { return settings.isToolMenuPresented ? nil : customCursor() }
         let cursor = currentCursor()
         let overText = cursor === NSCursor.arrow && !settings.isToolMenuPresented && layout == .canvas
@@ -5189,12 +5182,57 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     /// Eraser disc radius on screen: the chosen pen width, scaled by zoom.
     private var eraserScreenRadius: CGFloat { CGFloat(max(settings.width, 0.5) / 2) * magnification }
 
-    /// The eraser ring for the current animated radius, cached per whole size.
+    /// Screen-space reach used to reveal tools before the ring's center reaches them.
+    public var toolCursorRadius: CGFloat {
+        inputTool == .eraser ? (eraserCursorRadius > 0 ? eraserCursorRadius : eraserScreenRadius) : 0
+    }
+
+    /// Clip the ring at the visible canvas edges; chrome still switches by pointer center.
+    /// Cache whole-point sizes and edge distances to avoid rebuilding unchanged cursors.
     private func eraserCursor() -> NSCursor {
         let radius = eraserCursorRadius > 0 ? eraserCursorRadius : eraserScreenRadius
-        let key = max(1, Int((radius * 2).rounded()))
+        let diameter = max(4, Int((radius * 2).rounded()))
+        let reach = CGFloat(diameter) / 2 + 14
+        var clip = NSRect(x: -reach, y: -reach, width: reach * 2, height: reach * 2)
+        var exclusions: [NSRect] = []
+        var distance = CGFloat.infinity
+        if let window {
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            let visible = visibleRect.intersection(bounds)
+            let canvas = NSRect(x: (visible.minX - point.x) * magnification,
+                                y: (visible.minY - point.y) * magnification,
+                                width: visible.width * magnification, height: visible.height * magnification)
+            clip = clip.intersection(canvas)
+            distance = min(-canvas.minX, canvas.maxX, -canvas.minY, canvas.maxY)
+            for region in ArrowCursorView.regions(in: window) {
+                let rect = convert(region, from: window.contentView)
+                let relative = NSRect(x: (rect.minX - point.x) * magnification,
+                                      y: (rect.minY - point.y) * magnification,
+                                      width: rect.width * magnification, height: rect.height * magnification)
+                let dx = max(relative.minX, 0, -relative.maxX)
+                let dy = max(relative.minY, 0, -relative.maxY)
+                distance = min(distance, hypot(dx, dy))
+                let overlap = relative.intersection(clip)
+                if !overlap.isNull { exclusions.append(overlap) }
+            }
+        }
+        if clip.isNull { clip = .zero }
+        // A held erase gesture keeps its ring; proximity only changes the idle cursor.
+        let erasing: Bool = { if case .draw = gesture { return true }; return false }()
+        let fraction = erasing || widthKeyHeld ? 0 : Cursors.eraserArrowFraction(distance: distance)
+        if fraction >= 1 { return .arrow }
+        let step = Int((fraction * 24).rounded())
+        func coordinates(_ rect: NSRect) -> [Int] {
+            [Int(rect.minX.rounded()), Int(rect.minY.rounded()), Int(rect.maxX.rounded()), Int(rect.maxY.rounded())]
+        }
+        let holes = exclusions.map(coordinates).sorted { $0.lexicographicallyPrecedes($1) }
+        let key = [diameter, step] + coordinates(clip) + holes.flatMap { $0 }
         if let hit = eraserCursorCache[key] { return hit }
-        let cursor = Cursors.eraser(radius: radius)
+        func rect(_ values: [Int]) -> NSRect {
+            NSRect(x: values[0], y: values[1], width: values[2] - values[0], height: values[3] - values[1])
+        }
+        let cursor = Cursors.eraser(radius: CGFloat(diameter) / 2, clip: rect(coordinates(clip)),
+                                    excluding: holes.map(rect), arrowFraction: CGFloat(step) / 24)
         if eraserCursorCache.count > 240 { eraserCursorCache.removeAll() }
         eraserCursorCache[key] = cursor
         return cursor

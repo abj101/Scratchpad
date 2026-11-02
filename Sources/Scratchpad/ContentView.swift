@@ -298,6 +298,7 @@ private struct EdgeToolBar: View {
     @ObservedObject var settings: CanvasSettings
     let handle: CanvasHandle
     @AppStorage("toolbarEdge") private var storedEdge = "left"
+    @AppStorage("alwaysShowTools") private var alwaysShowTools = false
     @State private var near = false
     @State private var hideWork: DispatchWorkItem?
 
@@ -306,7 +307,7 @@ private struct EdgeToolBar: View {
 
     private var edge: String { ["top", "bottom", "left", "right"].contains(storedEdge) ? storedEdge : "top" }
     private var vertical: Bool { edge == "left" || edge == "right" }
-    private var shown: Bool { near || settings.toolMenu != nil }
+    private var shown: Bool { alwaysShowTools || near || settings.toolMenu != nil }
     private var alignment: Alignment {
         switch edge {
         case "right": .trailing
@@ -326,32 +327,27 @@ private struct EdgeToolBar: View {
     }
 
     var body: some View {
-        ZStack(alignment: alignment) {
-            // Watches the pointer over the whole edge without taking clicks from the canvas.
-            Color.clear
-                .frame(width: vertical ? Self.zone : nil, height: vertical ? nil : Self.zone)
-                .background(HoverRegion { setNear($0) })
-            ToolBar(settings: settings, axis: vertical ? .vertical : .horizontal)
-                .padding(vertical ? .horizontal : .vertical, (Self.zone - 28) / 2)
-                .focusable(false) // never take keyboard focus from the canvas, which needs the pen key
-                // A hidden bar must not leave an arrow rect over the canvas.
-                .background { if shown { ArrowCursorRegion() } }
-                .opacity(shown ? 1 : 0)
-                .allowsHitTesting(shown)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-        .environment(\.colorScheme, settings.chromeColorScheme)
-        .animation(.easeInOut(duration: 0.25), value: shown)
-        // Entering Writing mode warps and locks the pointer, so no exit event ever arrives: drop the
-        // hover state by hand or the bar stays stuck on.
-        .onChange(of: settings.inputMode) {
-            hideWork?.cancel()
-            near = false
-            // The click on the bar may have moved focus off the canvas, which the pen key and trackpad need.
-            DispatchQueue.main.async {
-                if let canvas = handle.scrollView?.canvasView { canvas.window?.makeFirstResponder(canvas) }
+        ToolBar(settings: settings, axis: vertical ? .vertical : .horizontal)
+            .padding((Self.zone - 28) / 2)
+            .focusable(false) // never take keyboard focus from the canvas, which needs the pen key
+            // Reveal and cursor zones follow the tools, with the same gap on every side.
+            .background { if shown { ArrowCursorRegion() } }
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .background(HoverRegion(reach: { handle.scrollView?.canvasView.toolCursorRadius ?? 0 }) { setNear($0) })
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            .environment(\.colorScheme, settings.chromeColorScheme)
+            .animation(.easeInOut(duration: 0.25), value: shown)
+            // Entering Writing mode warps and locks the pointer, so no exit event ever arrives: drop the
+            // hover state by hand or the bar stays stuck on.
+            .onChange(of: settings.inputMode) {
+                hideWork?.cancel()
+                near = false
+                // The click on the bar may have moved focus off the canvas, which the pen key and trackpad need.
+                DispatchQueue.main.async {
+                    if let canvas = handle.scrollView?.canvasView { canvas.window?.makeFirstResponder(canvas) }
+                }
             }
-        }
     }
 }
 
@@ -473,19 +469,45 @@ private struct ArrowCursorRegion: NSViewRepresentable {
 /// swallows it), so the style and size controls track the pointer with a real
 /// `NSTrackingArea` instead.
 private struct HoverRegion: NSViewRepresentable {
+    var reach: (() -> CGFloat)? = nil
     let onChange: (Bool) -> Void
 
-    func makeNSView(context: Context) -> RegionView { RegionView(onChange: onChange) }
-    func updateNSView(_ view: RegionView, context: Context) { view.onChange = onChange }
+    func makeNSView(context: Context) -> RegionView { RegionView(reach: reach, onChange: onChange) }
+    func updateNSView(_ view: RegionView, context: Context) {
+        view.reach = reach
+        view.onChange = onChange
+        if reach != nil {
+            DispatchQueue.main.async { [weak view] in view?.checkProximity() }
+        }
+    }
 
     final class RegionView: NSView {
         var onChange: (Bool) -> Void
         private var area: NSTrackingArea?
         private var inside = false
+        var reach: (() -> CGFloat)?
+        private var monitor: Any?
 
-        init(onChange: @escaping (Bool) -> Void) {
+        init(reach: (() -> CGFloat)?, onChange: @escaping (Bool) -> Void) {
+            self.reach = reach
             self.onChange = onChange
             super.init(frame: .zero)
+            if reach != nil {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .mouseEntered, .mouseExited, .scrollWheel, .magnify]) { [weak self] event in
+                    self?.checkProximity()
+                    return event
+                }
+            }
+        }
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+        func checkProximity() {
+            guard let window, let content = window.contentView, let reach else { return }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            let radius = reach()
+            let region = bounds.insetBy(dx: -radius, dy: -radius)
+            let inWindow = content.bounds.contains(content.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+            report(window.isKeyWindow && inWindow && region.contains(point))
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
         /// Clicks belong to the control this sits behind.
@@ -499,8 +521,12 @@ private struct HoverRegion: NSViewRepresentable {
             addTrackingArea(area)
             self.area = area
         }
-        override func mouseEntered(with event: NSEvent) { report(true) }
-        override func mouseExited(with event: NSEvent) { report(false) }
+        override func mouseEntered(with event: NSEvent) {
+            if reach != nil { checkProximity() } else { report(true) }
+        }
+        override func mouseExited(with event: NSEvent) {
+            if reach != nil { checkProximity() } else { report(false) }
+        }
 
         private func report(_ value: Bool) {
             guard inside != value else { return }

@@ -49,6 +49,8 @@ final class WritingPanelWindow: NSPanel {
 
     /// Recalculates the selected position whenever the note or panel changes size.
     func show(beside note: NSWindow, size: NSSize, placement: WritingPanelPlacement = .attached) {
+        // Adding a child window can order it in before its previous zero opacity is restored.
+        let shouldReveal = isFadingOut || !isVisible
         self.placement = placement
         let screen = (note.screen ?? NSScreen.main)?.visibleFrame ?? note.frame
         let anchor = Self.defaultTopLeft(size: size, placement: placement, in: screen,
@@ -61,6 +63,9 @@ final class WritingPanelWindow: NSPanel {
             stopObservingNote()
             parent?.removeChildWindow(self)
             note.addChildWindow(self, ordered: .above)
+        }
+        // A show can cancel a hide before the old parent is removed; restore its observers too.
+        if noteObservers.isEmpty {
             noteObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
                              NSWindow.didChangeScreenNotification].map { name in
                 NotificationCenter.default.addObserver(forName: name, object: note, queue: .main) { [weak self, weak note] _ in
@@ -72,7 +77,7 @@ final class WritingPanelWindow: NSPanel {
                 }
             }
         }
-        if isFadingOut || !isVisible {
+        if shouldReveal {
             if !isVisible { alphaValue = 0; orderFront(nil) }
             isFadingOut = false
             fade(to: 1)
@@ -86,7 +91,6 @@ final class WritingPanelWindow: NSPanel {
         let area: NSRect
         if placement == .attached, let noteFrame {
             if noteFrame.height >= minimumNoteHeight,
-               noteFrame.width >= size.width + 2 * inset,
                noteFrame.height >= size.height + WritingLayout.panelBottomInset + inset {
                 area = noteFrame
             } else {

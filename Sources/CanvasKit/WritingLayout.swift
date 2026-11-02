@@ -101,10 +101,11 @@ public enum WritingLayout {
                       width: width, height: height)
     }
 
-    /// Fixed screen-point width, with the aspect of `world`, independent of the note's viewport.
-    public static func panelSize(world: CGSize) -> CGSize {
+    /// Cap the screen-point width, shrinking with the canvas while preserving the ink's aspect.
+    public static func panelSize(world: CGSize, availableWidth: CGFloat = .infinity) -> CGSize {
         guard world.width > 0, world.height > 0 else { return .zero }
-        return CGSize(width: panelWidth, height: panelWidth * world.height / world.width)
+        let width = min(panelWidth, max(0, availableWidth))
+        return CGSize(width: width, height: width * world.height / world.width)
     }
 
     // MARK: Scribe free area

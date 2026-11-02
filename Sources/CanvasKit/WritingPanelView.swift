@@ -124,7 +124,8 @@ public final class WritingPanelView: NSView {
     /// The window hugs them and is shown only while the panel is.
     func layoutInSuperview() {
         guard let host, let container = superview else { return }
-        let size = worldRect.map { WritingLayout.panelSize(world: $0.size) } ?? .zero
+        let availableWidth = max(0, host.contentView.frame.width - 2 * WritingLayout.panelMargin)
+        let size = worldRect.map { WritingLayout.panelSize(world: $0.size, availableWidth: availableWidth) } ?? .zero
         let pad = WritingPanelWindow.padding
         let pillSpace = showsPill ? ScribePreviewPill.gap + ScribePreviewPill.height : 0
         let hintSpace = host.writingWindow.content.modeHintSpace
@@ -181,9 +182,26 @@ public final class WritingPanelView: NSView {
             ctx.setLineDash(phase: 0, lengths: [])
         }
 
+        let hidden = toolController.pendingErase
+        let hasInk = !pendingStrokes.isEmpty || toolController.liveStroke != nil
+            || (showsPill ? !bufferedStrokes.isEmpty : model.strokes(intersecting: w).contains { !hidden.contains($0.id) })
+        if !hasInk {
+            ctx.saveGState()
+            ctx.translateBy(x: w.minX, y: w.minY)
+            ctx.scaleBy(x: 1 / s, y: 1 / s)
+            let prompt = "Write something..." as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: min(15, bounds.width / 16)),
+                .foregroundColor: NSColor.secondaryLabelColor.withAlphaComponent(0.45),
+            ]
+            let size = prompt.size(withAttributes: attributes)
+            prompt.draw(at: CGPoint(x: (bounds.width - size.width) / 2,
+                                    y: (bounds.height - size.height) / 2), withAttributes: attributes)
+            ctx.restoreGState()
+        }
+
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        let hidden = toolController.pendingErase
         if showsPill {
             for stroke in bufferedStrokes { draw(stroke.path, color: stroke.color.cgColor, width: stroke.width, in: ctx) }
         } else {
