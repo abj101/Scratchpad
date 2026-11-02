@@ -8,9 +8,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "\\frac{1}{2}", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         var loadFailure: Error?
@@ -192,9 +190,7 @@ import XCTest
                 text.append(NSAttributedString(string: " after", attributes: TextFormatting.defaultAttributes))
                 let block = TextBlockView(blockID: UUID(), width: width * zoom, scale: zoom)
                 block.setContents(text)
-                let host = NSWindow(contentRect: block.frame, styleMask: .borderless, backing: .buffered, defer: false)
-                host.isReleasedWhenClosed = false
-                host.contentView = block
+                let host = makeOffscreenWindow(for: block)
                 block.layoutSubtreeIfNeeded()
                 let equationRect = try XCTUnwrap(block.rectForAttachment(at: 7))
                 XCTAssertLessThanOrEqual(equationRect.maxX, block.bounds.width + 1)
@@ -219,9 +215,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         var loadFailure: Error?
@@ -378,9 +372,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
@@ -478,9 +470,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
@@ -548,9 +538,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
@@ -712,9 +700,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
@@ -776,9 +762,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
@@ -825,9 +809,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
@@ -851,9 +833,7 @@ import XCTest
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         defer { window.close() }
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
@@ -979,9 +959,7 @@ import XCTest
     private func mountedEditor() async throws -> (MathLiveEditorView, NSWindow) {
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(editor)
+        let window = makeOffscreenWindow(for: editor)
         window.orderFront(nil)
         for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
@@ -996,9 +974,7 @@ import XCTest
             latex: #"\frac{a}{b}"#, fontSize: 24, previewPDF: preview.pdfData, previewMetrics: preview.metrics)))
         let block = TextBlockView(blockID: UUID(), width: 300)
         block.setContents(text)
-        let host = NSWindow(contentRect: block.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        host.isReleasedWhenClosed = false
-        host.contentView = block
+        let host = makeOffscreenWindow(for: block)
         defer { host.close() }
         block.layoutSubtreeIfNeeded()
         let rect = try XCTUnwrap(block.rectForAttachment(at: 3))

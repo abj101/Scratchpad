@@ -147,12 +147,9 @@ final class LODTests: XCTestCase {
         let model = CanvasModel(strokes: [Stroke(points: [StrokePoint(x: 0, y: 0, t: 0), StrokePoint(x: 50, y: 20, t: 1)],
                                                  color: .black, width: 2)])
         let scroll = CanvasScrollView(model: model, settings: CanvasSettings())
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.contentView = scroll
         scroll.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let window = makeOffscreenWindow(for: scroll)
+        defer { window.close() }
         scroll.layoutSubtreeIfNeeded()
         window.orderFrontRegardless()
         scroll.displayIfNeeded()

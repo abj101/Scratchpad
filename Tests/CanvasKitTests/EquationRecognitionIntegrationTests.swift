@@ -11,9 +11,7 @@ import XCTest
         let scroll = CanvasScrollView(model: model, settings: settings)
         scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         let view = scroll.canvasView
-        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
+        let window = makeOffscreenWindow(for: scroll)
         defer { window.close() }
         view.renderEquationPreview = { _, _, _ in }
         var block = TextBlock(origin: CGPoint(x: 70, y: 70), width: 400)
@@ -50,9 +48,7 @@ import XCTest
         let scroll = CanvasScrollView(model: model, settings: settings)
         scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         let view = scroll.canvasView
-        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
+        let window = makeOffscreenWindow(for: scroll)
         defer { window.close() }
         view.renderEquationPreview = { _, _, _ in }
         settings.handwritingToText = true
@@ -86,10 +82,8 @@ import XCTest
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
-            window.makeKeyAndOrderFront(nil)
+            let window = makeOffscreenWindow(for: scroll)
+            window.makeKey()
             defer { window.close() }
             view.renderEquationPreview = { _, _, _ in }
             settings.handwritingToText = true
@@ -136,9 +130,7 @@ import XCTest
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
+            let window = makeOffscreenWindow(for: scroll)
             defer { window.close() }
             view.renderEquationPreview = { _, _, _ in }
             if layout == .document {
@@ -188,10 +180,8 @@ import XCTest
         let scroll = CanvasScrollView(model: model, settings: settings, layout: .document)
         scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         let view = scroll.canvasView
-        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
-        window.makeKeyAndOrderFront(nil)
+        let window = makeOffscreenWindow(for: scroll)
+        window.makeKey()
         defer { window.close() }
         view.renderEquationPreview = { _, _, _ in }
         settings.inputMode = .write
@@ -257,9 +247,7 @@ import XCTest
         let scroll = CanvasScrollView(model: model, settings: settings)
         scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         let view = scroll.canvasView
-        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
+        let window = makeOffscreenWindow(for: scroll)
         defer { window.close() }
         view.useScribeMathForTesting()
         view.renderEquationPreview = { _, _, _ in }
@@ -310,9 +298,7 @@ import XCTest
         let scroll = CanvasScrollView(model: model, settings: settings)
         scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         let view = scroll.canvasView
-        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
+        let window = makeOffscreenWindow(for: scroll)
         defer { window.close() }
         view.useScribeMathForTesting()
         view.renderEquationPreview = { _, _, _ in }
@@ -370,10 +356,8 @@ import XCTest
         let scroll = CanvasScrollView(model: model, settings: settings, layout: .document)
         scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         let view = scroll.canvasView
-        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
-        window.makeKeyAndOrderFront(nil)
+        let window = makeOffscreenWindow(for: scroll)
+        window.makeKey()
         defer { window.close() }
         view.renderEquationPreview = { _, _, _ in }
         settings.inputMode = .write
@@ -422,10 +406,8 @@ import XCTest
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
-            window.makeKeyAndOrderFront(nil)
+            let window = makeOffscreenWindow(for: scroll)
+            window.makeKey()
             defer { window.close() }
             view.renderEquationPreview = { _, _, _ in }
             settings.inputMode = .write
@@ -475,9 +457,7 @@ import XCTest
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
+            let window = makeOffscreenWindow(for: scroll)
             defer { window.close() }
             settings.inputMode = .write
             XCTAssertEqual(settings.effectiveInputMode, .scribe)
@@ -531,9 +511,7 @@ import XCTest
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
+            let window = makeOffscreenWindow(for: scroll)
             defer { window.close() }
             settings.inputMode = .write
             view.renderEquationPreview = { _, _, _ in }
@@ -579,9 +557,7 @@ import XCTest
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
+            let window = makeOffscreenWindow(for: scroll)
             defer { window.close() }
             settings.inputMode = .write
             view.renderEquationPreview = { _, _, _ in }
@@ -621,9 +597,7 @@ import XCTest
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
+            let window = makeOffscreenWindow(for: scroll)
             defer { window.close() }
             settings.inputMode = .write
             XCTAssertEqual(settings.effectiveInputMode, .scribe)
@@ -655,9 +629,7 @@ import XCTest
             model.layout = layout
             let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
-            let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = scroll
+            let window = makeOffscreenWindow(for: scroll)
             defer { window.close() }
             let canvas = scroll.canvasView
             canvas.renderEquationPreview = { _, _, _ in }
@@ -700,9 +672,7 @@ import XCTest
         let scroll = CanvasScrollView(model: CanvasModel(), settings: settings)
         scroll.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         let view = scroll.canvasView
-        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
+        let window = makeOffscreenWindow(for: scroll)
         defer { window.close() }
         view.useScribeMathForTesting()
         view.mathTidyEnabledForTesting = true
@@ -763,9 +733,7 @@ import XCTest
         model.undoManager.groupsByEvent = false
         let view = CanvasView(model: model, settings: settings)
         view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeOffscreenWindow(for: view)
         defer { window.close() }
         view.useScribeMathForTesting()
         view.mathTidyEnabledForTesting = true

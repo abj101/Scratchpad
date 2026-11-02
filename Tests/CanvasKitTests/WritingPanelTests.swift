@@ -19,20 +19,20 @@ final class WritingPanelTests: XCTestCase {
     }
 
     private func note() throws -> NSWindow {
-        let screen = try XCTUnwrap(NSScreen.main)
-        let window = NSWindow(contentRect: NSRect(x: screen.visibleFrame.midX - 100,
-                                                  y: screen.visibleFrame.midY - 100,
-                                                  width: 200, height: 200),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        return window
+        makeOffscreenWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200)))
     }
 
     func testResizeKeepsTopLeftAndOtherNotesRestoreLastPlacement() throws {
         let note = try note()
         let otherNote = try self.note()
         let panel = WritingPanelWindow(defaults: defaults)
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         let otherPanel = WritingPanelWindow(defaults: defaults)
+        otherPanel.alphaValue = 0
+        otherPanel.ignoresMouseEvents = true
+        otherPanel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         defer { panel.hide(); otherPanel.hide() }
         panel.show(beside: note, size: NSSize(width: 544, height: 200))
         let placed = panel.frame.offsetBy(dx: -60, dy: 40)
@@ -61,6 +61,9 @@ final class WritingPanelTests: XCTestCase {
         let note = try note()
         let screen = try XCTUnwrap(NSScreen.main)
         let panel = WritingPanelWindow(defaults: defaults)
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         defer { panel.hide() }
         let size = NSSize(width: 544, height: 200)
         let partial = NSRect(x: screen.frame.minX - 100, y: screen.frame.midY,
@@ -101,6 +104,9 @@ final class WritingPanelTests: XCTestCase {
         let area = try XCTUnwrap(note.screen ?? NSScreen.main).visibleFrame
         let size = NSSize(width: 544, height: 200)
         let panel = WritingPanelWindow(defaults: defaults)
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         defer { panel.hide() }
         panel.show(beside: note, size: size, placement: .middle)
         XCTAssertEqual(panel.frame.midX, area.midX, accuracy: 1)

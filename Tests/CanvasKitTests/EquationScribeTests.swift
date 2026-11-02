@@ -155,9 +155,7 @@ final class EquationScribeTests: XCTestCase {
         let equation = EquationAttachment(latex: "XXXX", fontSize: 28)
         let block = TextBlockView(blockID: UUID(), width: 300)
         block.setContents(NSAttributedString(attachment: equation))
-        let host = NSWindow(contentRect: block.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        host.isReleasedWhenClosed = false
-        host.contentView = block
+        let host = makeOffscreenWindow(for: block)
         defer { host.close() }
         let originalRect = try XCTUnwrap(block.rectForAttachment(at: 0))
         let originalText = NSAttributedString(attributedString: block.textStorage)
@@ -201,9 +199,7 @@ final class EquationScribeTests: XCTestCase {
                                previewMetrics: EquationPreviewMetrics(width: width, height: 20, baseline: 16))
         }
         let block = TextBlockView(blockID: UUID(), width: 200, scale: 1)
-        let host = NSWindow(contentRect: block.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        host.isReleasedWhenClosed = false
-        host.contentView = block
+        let host = makeOffscreenWindow(for: block)
         defer { host.close() }
 
         var text = NSMutableAttributedString(string: "Before ")

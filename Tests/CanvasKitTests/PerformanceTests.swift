@@ -80,11 +80,9 @@ final class PerformanceTests: XCTestCase {
         let settings = CanvasSettings()
         settings.tool = .pointer
         let scroll = CanvasScrollView(model: model, settings: settings)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
         scroll.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let window = makeOffscreenWindow(for: scroll)
+
         scroll.layoutSubtreeIfNeeded()
         scroll.centerOn(world: .zero)
         window.orderFrontRegardless()
@@ -97,11 +95,9 @@ final class PerformanceTests: XCTestCase {
         let settings = CanvasSettings()
         settings.tool = .pointer
         let scroll = CanvasScrollView(model: model, settings: settings, layout: .document)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 760), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scroll
         scroll.frame = NSRect(x: 0, y: 0, width: 900, height: 760)
+        let window = makeOffscreenWindow(for: scroll)
+
         scroll.tile()
         scroll.layoutSubtreeIfNeeded()
         window.orderFrontRegardless()
