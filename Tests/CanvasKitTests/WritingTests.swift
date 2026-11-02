@@ -116,124 +116,102 @@ import XCTest
 @testable import CanvasKit
 
 @MainActor final class WritingPanelTests: XCTestCase {
-    private var defaults: UserDefaults!
-    private var suite: String!
-
-    override func setUp() {
-        super.setUp()
-        _ = NSApplication.shared
-        suite = "WritingPanelTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)!
-    }
-
-    override func tearDown() {
-        defaults.removePersistentDomain(forName: suite)
-        super.tearDown()
-    }
-
-    private func note() throws -> NSWindow {
-        makeOffscreenWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200)))
-    }
-
-    func test_writingPanel_defaultPlacement_usesNoteOnlyWhenTallAndWideEnough() {
-        // Arrange: include an offset display to exercise screen coordinates.
+    func test_writingPanel_screenPlacements_ignoreNoteFrame() {
         let screen = NSRect(x: -1920, y: 100, width: 1920, height: 1080)
         let size = NSSize(width: 544, height: 200)
-        let cases: [(CGFloat, CGFloat, Bool)] = [
-            (900, 599, false), (900, 600, true), (551, 700, false), (552, 700, true),
-            (900, 220, false),
+        let inset = WritingLayout.panelMargin - WritingPanelWindow.padding
+        let expectedY = screen.minY + WritingLayout.panelBottomInset - WritingPanelWindow.padding + size.height
+        let positions: [(WritingPanelPlacement, CGFloat)] = [
+            (.left, screen.minX + inset),
+            (.middle, screen.midX - size.width / 2),
+            (.right, screen.maxX - inset - size.width),
         ]
-        for (width, height, fits) in cases {
-            let note = NSRect(x: -1500, y: 300, width: width, height: height)
-            for placement in WritingPanelPlacement.allCases {
-                // Act.
+        for (placement, expectedX) in positions {
+            for note in [NSRect(x: -1500, y: 300, width: 900, height: 700),
+                         NSRect(x: -1000, y: 500, width: 400, height: 300)] {
                 let anchor = WritingPanelWindow.defaultTopLeft(size: size, placement: placement,
                                                                in: screen, noteFrame: note)
-                let expected = WritingPanelWindow.defaultTopLeft(size: size, placement: placement,
-                                                                 in: fits ? note : screen)
-                // Assert: both axes use the same chosen area, including left/right alignment.
-                XCTAssertEqual(anchor, expected, "\(width) × \(height), \(placement)")
-                if fits {
-                    XCTAssertTrue(note.contains(NSRect(x: anchor.x, y: anchor.y - size.height,
-                                                       width: size.width, height: size.height)))
-                }
+                XCTAssertEqual(anchor.x, expectedX, "\(placement)")
+                XCTAssertEqual(anchor.y, expectedY, "\(placement)")
             }
         }
     }
 
-    func test_writingPanel_automaticPlacement_isNotSavedAsCustomPosition() throws {
-        let note = try note()
-        let panel = WritingPanelWindow(defaults: defaults)
-        panel.alphaValue = 0
-        panel.ignoresMouseEvents = true
-        defer { panel.hide() }
-
-        panel.show(beside: note, size: NSSize(width: 544, height: 200))
-        XCTAssertNil(defaults.string(forKey: "WritingPanelTopLeft"))
-        panel.savePosition()
-        XCTAssertNotNil(defaults.string(forKey: "WritingPanelTopLeft"))
-
-        panel.show(beside: note, size: NSSize(width: 544, height: 200), placement: .left)
-        XCTAssertNil(defaults.string(forKey: "WritingPanelTopLeft"), "Changing alignment resets custom placement")
-    }
-
-    func test_writingPanel_resizedAndReopened_preservesPlacement() throws {
-        let note = try note()
-        let otherNote = try self.note()
-        let panel = WritingPanelWindow(defaults: defaults)
-        panel.alphaValue = 0
-        panel.ignoresMouseEvents = true
-        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-        let otherPanel = WritingPanelWindow(defaults: defaults)
-        otherPanel.alphaValue = 0
-        otherPanel.ignoresMouseEvents = true
-        otherPanel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-        defer { panel.hide(); otherPanel.hide() }
-        panel.show(beside: note, size: NSSize(width: 544, height: 200))
-        let placed = panel.frame.offsetBy(dx: -60, dy: 40)
-        panel.setFrame(placed, display: false)
-        panel.savePosition()
-        panel.show(beside: note, size: NSSize(width: 600, height: 350))
-        XCTAssertEqual(panel.frame.minX, placed.minX)
-        XCTAssertEqual(panel.frame.maxY, placed.maxY)
-        XCTAssertTrue(panel.parent === note)
-
-        // Temporary frame changes must not replace the user's saved position.
-        panel.setFrameOrigin(NSPoint(x: panel.frame.minX + 100, y: panel.frame.minY + 100))
-        panel.hide()
-        for _ in 0..<2 {
-            panel.show(beside: note, size: NSSize(width: 544, height: 200))
-            XCTAssertEqual(panel.frame.minX, placed.minX)
-            XCTAssertEqual(panel.frame.maxY, placed.maxY)
-            panel.hide()
-        }
-        otherPanel.show(beside: otherNote, size: NSSize(width: 544, height: 300))
-        XCTAssertEqual(otherPanel.frame.minX, placed.minX)
-        XCTAssertEqual(otherPanel.frame.maxY, placed.maxY)
-    }
-
-    func test_writingPanel_offscreenPlacement_recoversOnlyWhenFullyOffscreen() throws {
-        let note = try note()
-        let screen = try XCTUnwrap(NSScreen.main)
-        let panel = WritingPanelWindow(defaults: defaults)
-        panel.alphaValue = 0
-        panel.ignoresMouseEvents = true
-        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-        defer { panel.hide() }
+    func test_writingPanel_attachedPlacement_usesNoteWhenTallAndWideEnough() {
+        let screen = NSRect(x: -1920, y: 100, width: 1920, height: 1080)
         let size = NSSize(width: 544, height: 200)
-        let partial = NSRect(x: screen.frame.minX - 100, y: screen.frame.midY,
-                             width: size.width, height: size.height)
-        panel.setFrame(partial, display: false)
-        panel.savePosition()
-        panel.show(beside: note, size: size)
-        XCTAssertEqual(panel.frame, partial)
-        panel.hide()
-        panel.setFrameOrigin(NSPoint(x: 1_000_000, y: 1_000_000))
-        panel.savePosition()
-        panel.show(beside: note, size: size)
-        XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.intersects(panel.frame) })
+        let inset = WritingLayout.panelMargin - WritingPanelWindow.padding
+        let cases: [(CGFloat, CGFloat, Bool)] = [
+            (900, 599, false), (900, 600, true),
+            (size.width + 2 * inset - 1, 700, false), (size.width + 2 * inset, 700, true),
+        ]
+        for (width, height, fits) in cases {
+            let note = NSRect(x: -1500, y: 500, width: width, height: height)
+            let anchor = WritingPanelWindow.defaultTopLeft(size: size, placement: .attached,
+                                                           in: screen, noteFrame: note)
+            XCTAssertEqual(anchor.x, note.midX - size.width / 2, "\(width) × \(height)")
+            let expectedY = fits
+                ? note.minY + WritingLayout.panelBottomInset - WritingPanelWindow.padding + size.height
+                : note.minY - WritingLayout.panelMargin + WritingPanelWindow.padding
+            XCTAssertEqual(anchor.y, expectedY, "\(width) × \(height)")
+            if fits {
+                XCTAssertTrue(note.contains(NSRect(x: anchor.x, y: anchor.y - size.height,
+                                                   width: size.width, height: size.height)))
+            }
+        }
     }
 
+    func test_writingPanel_screenPlacements_noteMoves_stayScreenAnchored() throws {
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let note = makeOffscreenWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        note.setFrame(NSRect(x: screen.midX - 200, y: screen.midY, width: 400, height: 300), display: false)
+        let panel = WritingPanelWindow()
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        defer { panel.hide(); note.close() }
+        let size = NSSize(width: 120, height: 60)
+
+        for placement in [WritingPanelPlacement.left, .middle, .right] {
+            panel.show(beside: note, size: size, placement: placement)
+            let initial = panel.frame
+            note.setFrameOrigin(NSPoint(x: note.frame.minX + 20, y: note.frame.minY + 10))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            XCTAssertEqual(panel.frame.minX, initial.minX, accuracy: 1, "\(placement)")
+            XCTAssertEqual(panel.frame.minY, initial.minY, accuracy: 1, "\(placement)")
+            XCTAssertFalse(panel.isKeyWindow)
+        }
+    }
+
+    func test_writingPanel_attachedNoteMovesAndResizes_repositionsWithoutTakingKey() throws {
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let note = makeOffscreenWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        note.setFrame(NSRect(x: screen.midX - 200, y: screen.midY, width: 400, height: 300), display: false)
+        let panel = WritingPanelWindow()
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        defer { panel.hide(); note.close() }
+        let size = NSSize(width: 120, height: 60)
+
+        panel.show(beside: note, size: size, placement: .attached)
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertFalse(panel.isMovable)
+        XCTAssertFalse(panel.isMovableByWindowBackground)
+        XCTAssertFalse(panel.isKeyWindow)
+        XCTAssertTrue(panel.parent === note)
+        let initial = panel.frame
+
+        note.setFrame(NSRect(x: note.frame.minX + 30, y: note.frame.minY + 20,
+                             width: note.frame.width + 40, height: note.frame.height), display: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        let anchor = WritingPanelWindow.defaultTopLeft(size: size, placement: .attached,
+                                                       in: screen, noteFrame: note.frame)
+        XCTAssertNotEqual(panel.frame, initial)
+        XCTAssertEqual(panel.frame.minX, anchor.x, accuracy: 1)
+        XCTAssertEqual(panel.frame.maxY, anchor.y, accuracy: 1)
+        XCTAssertFalse(panel.isKeyWindow)
+    }
 }
 
 import XCTest

@@ -50,9 +50,9 @@ public enum PenKey: String, CaseIterable, Codable {
     }
 }
 
-/// Where a new writing panel appears along the bottom of a roomy note or its screen.
+/// Screen-bottom alignment, or a writing panel attached to the note.
 public enum WritingPanelPlacement: String, CaseIterable, Codable {
-    case left, middle, right
+    case left, middle, right, attached
 
     public var displayName: String { rawValue.capitalized }
 }

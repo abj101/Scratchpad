@@ -796,7 +796,7 @@ public final class CanvasSettings: ObservableObject {
     @Published public var penKey: PenKey = .space
     @Published public var activation: PenActivation = .hold
     /// Where a new writing panel appears; choosing one moves the panel there. Persisted.
-    @Published public var writingPanelPlacement: WritingPanelPlacement = .middle
+    @Published public var writingPanelPlacement: WritingPanelPlacement = .attached
     /// Write mode letter cell height in world points. Derived from the font size so
     /// handwritten letters render at the same size as text and equations; not a setting.
     public var writingLineHeight: Double { Self.canonicalFontSize(defaultFontSize) }

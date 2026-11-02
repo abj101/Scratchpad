@@ -52,7 +52,7 @@ public final class CanvasScrollView: NSScrollView {
         backgroundColor = settings.backgroundColor.nsColor
         if layout == .document { configureDocumentScrolling() }
         contentView.postsBoundsChangedNotifications = true
-        // A new placement resets the saved position, so a showing panel moves there now.
+        // Apply placement changes to a showing panel immediately.
         placementObserver = settings.$writingPanelPlacement.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.writingPanel.layoutInSuperview() }
         let center = NotificationCenter.default

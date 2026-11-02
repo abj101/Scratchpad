@@ -98,7 +98,7 @@ struct SettingsView: View {
             Picker("Writing area position", selection: $settings.writingPanelPlacement) {
                 ForEach(WritingPanelPlacement.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
-            .help("Where the writing area appears at the bottom of the screen. Drag it to move it.")
+            .help("Left, Middle, and Right place the writing area at the bottom of the screen. Attached places it inside a large note or below a smaller note.")
             if InputMode.scribe.isAvailable {
                 Toggle("Convert handwriting to text", isOn: $settings.handwritingToText)
                     .help("Handwriting to text")

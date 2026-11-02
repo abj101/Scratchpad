@@ -1,23 +1,18 @@
 import AppKit
 
-/// The writing panel's own window: a borderless, non-activating child of the note's window that
-/// floats above it, so the note can stay small and the panel can sit anywhere. Its frame is
-/// remembered across launches. Not resizable.
+/// A borderless, non-activating child positioned by the writing area setting.
+/// Neither movable nor resizable.
 final class WritingPanelWindow: NSPanel {
-    /// Transparent margin around the panel and pill, where the window is grabbed.
+    /// Transparent margin around the panel and pill for their shadows.
     static let padding: CGFloat = 12
     static let minimumNoteHeight: CGFloat = 600
-    private static let positionKey = "WritingPanelTopLeft"
-    /// The placement setting the saved position belongs to; choosing another one resets the position.
-    private static let placementKey = "WritingPanelPlacement"
-    private var placement = WritingPanelPlacement.middle
-    private let defaults: UserDefaults
+    private var placement = WritingPanelPlacement.attached
+    private var noteObservers: [NSObjectProtocol] = []
 
     /// Holds the panel and pill, and routes clicks.
     let content = WritingPanelContentView()
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
@@ -25,6 +20,8 @@ final class WritingPanelWindow: NSPanel {
         hasShadow = false
         level = .floating
         isReleasedWhenClosed = false
+        isMovable = false
+        isMovableByWindowBackground = false
         hidesOnDeactivate = false
         acceptsMouseMovedEvents = true
         collectionBehavior.insert(.fullScreenAuxiliary)
@@ -34,76 +31,76 @@ final class WritingPanelWindow: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// Restores a custom position, or places the panel inside a roomy note and otherwise
-    /// along the bottom of its screen. Automatic positions are recalculated rather than saved.
-    func show(beside note: NSWindow, size: NSSize, placement: WritingPanelPlacement = .middle) {
+    /// Recalculates the selected position whenever the note or panel changes size.
+    func show(beside note: NSWindow, size: NSSize, placement: WritingPanelPlacement = .attached) {
         self.placement = placement
-        if defaults.string(forKey: Self.placementKey) != placement.rawValue {
-            defaults.removeObject(forKey: Self.positionKey)
-            defaults.set(placement.rawValue, forKey: Self.placementKey)
-        }
-        let saved = defaults.string(forKey: Self.positionKey).map { NSPointFromString($0) }
         let screen = (note.screen ?? NSScreen.main)?.visibleFrame ?? note.frame
-        let anchor: NSPoint
-        if !isVisible, let saved {
-            anchor = saved
-        } else if saved != nil, !frame.isEmpty {
-            anchor = NSPoint(x: frame.minX, y: frame.maxY)
-        } else {
-            anchor = Self.defaultTopLeft(size: size, placement: placement, in: screen,
+        let anchor = Self.defaultTopLeft(size: size, placement: placement, in: screen,
                                          noteFrame: note.convertToScreen(note.contentLayoutRect))
-        }
         var target = NSRect(x: anchor.x, y: anchor.y - size.height, width: size.width, height: size.height)
-        let offscreen = !NSScreen.screens.contains { $0.frame.intersects(target) }
-        if offscreen {
-            target.origin.x = min(max(target.minX, screen.minX), max(screen.minX, screen.maxX - target.width))
-            target.origin.y = min(max(target.minY, screen.minY), max(screen.minY, screen.maxY - target.height))
-        }
+        target.origin.x = min(max(target.minX, screen.minX), max(screen.minX, screen.maxX - target.width))
+        target.origin.y = min(max(target.minY, screen.minY), max(screen.minY, screen.maxY - target.height))
         if target != frame { setFrame(target, display: true) }
-        if saved != nil && offscreen { savePosition() }
         if parent !== note {
+            stopObservingNote()
             parent?.removeChildWindow(self)
             note.addChildWindow(self, ordered: .above)
+            noteObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                             NSWindow.didChangeScreenNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: note, queue: .main) { [weak self, weak note] _ in
+                    // AppKit moves child windows after posting the parent's move notification.
+                    DispatchQueue.main.async { [weak self, weak note] in
+                        guard let self, let note, self.parent === note else { return }
+                        self.show(beside: note, size: self.frame.size, placement: self.placement)
+                    }
+                }
+            }
         }
         if !isVisible { orderFront(nil) }
     }
 
-    /// Top-left inside a sufficiently tall note, falling back to the screen's visible frame.
+    /// Screen-bottom alignment, or centered inside/below the note for Attached.
     static func defaultTopLeft(size: NSSize, placement: WritingPanelPlacement, in screen: NSRect,
                                noteFrame: NSRect? = nil) -> NSPoint {
         let inset = WritingLayout.panelMargin - padding
         let area: NSRect
-        if let noteFrame, noteFrame.height >= minimumNoteHeight,
-           noteFrame.width >= size.width + 2 * inset,
-           noteFrame.height >= size.height + WritingLayout.panelBottomInset + inset {
-            area = noteFrame
+        if placement == .attached, let noteFrame {
+            if noteFrame.height >= minimumNoteHeight,
+               noteFrame.width >= size.width + 2 * inset,
+               noteFrame.height >= size.height + WritingLayout.panelBottomInset + inset {
+                area = noteFrame
+            } else {
+                return NSPoint(x: noteFrame.midX - size.width / 2,
+                               y: noteFrame.minY - WritingLayout.panelMargin + padding)
+            }
         } else {
             area = screen
         }
         let x: CGFloat = switch placement {
         case .left: area.minX + inset
-        case .middle: area.midX - size.width / 2
+        case .middle, .attached: area.midX - size.width / 2
         case .right: area.maxX - inset - size.width
         }
         return NSPoint(x: x, y: area.minY + WritingLayout.panelBottomInset - padding + size.height)
     }
 
-    /// Save deliberate placement, so temporary note movement during summon cannot overwrite it.
-    func savePosition() {
-        defaults.set(NSStringFromPoint(NSPoint(x: frame.minX, y: frame.maxY)), forKey: Self.positionKey)
-        defaults.set(placement.rawValue, forKey: Self.placementKey)
+    private func stopObservingNote() {
+        noteObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        noteObservers.removeAll()
     }
 
+    deinit { stopObservingNote() }
+
     func hide() {
+        stopObservingNote()
         guard isVisible || parent != nil else { return }
         parent?.removeChildWindow(self)
         orderOut(nil)
     }
 }
 
-/// The writing panel window's content: a clear margin around the panel and pill, with a grip at
-/// the top. A press on the panel is the pen, forwarded to the note's canvas; anywhere else drags
-/// the window. Bottom-anchored, so the panel keeps its place as the pill comes and goes.
+/// A press on the panel is the pen, forwarded to the note's canvas; its margin is inert.
+/// Bottom-anchored, so the panel keeps its place as the pill comes and goes.
 final class WritingPanelContentView: NSView {
     /// The note's canvas, which receives the panel's pen input.
     weak var canvasView: CanvasView?
@@ -131,24 +128,11 @@ final class WritingPanelContentView: NSView {
                                     width: size.width, height: size.height)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let grip = CGRect(x: bounds.midX - 18, y: bounds.maxY - WritingPanelWindow.padding / 2 - 2, width: 36, height: 4)
-        NSColor.secondaryLabelColor.withAlphaComponent(0.4).setFill()
-        NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()
-    }
-
     override func mouseDown(with event: NSEvent) {
         if let panel, let canvasView, panel.frame.contains(convert(event.locationInWindow, from: nil)),
            let note = noteEvent(event) {
             isForwardingPress = true
             canvasView.mouseDown(with: note)
-        } else {
-            guard let window else { return }
-            let origin = window.frame.origin
-            window.performDrag(with: event)
-            if window.frame.origin != origin {
-                (window as? WritingPanelWindow)?.savePosition()
-            }
         }
     }
 
