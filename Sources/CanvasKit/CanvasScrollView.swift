@@ -91,6 +91,7 @@ public final class CanvasScrollView: NSScrollView {
     public override func tile() {
         super.tile()
         updateDocumentSize()
+        writingPanel.layoutInSuperview()
         if !didInitialCenter, contentView.bounds.width > 0, contentView.bounds.height > 0 {
             didInitialCenter = true
             if let initialViewport {

@@ -135,6 +135,48 @@ import XCTest
         makeOffscreenWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200)))
     }
 
+    func test_writingPanel_defaultPlacement_usesNoteOnlyWhenTallAndWideEnough() {
+        // Arrange: include an offset display to exercise screen coordinates.
+        let screen = NSRect(x: -1920, y: 100, width: 1920, height: 1080)
+        let size = NSSize(width: 544, height: 200)
+        let cases: [(CGFloat, CGFloat, Bool)] = [
+            (900, 599, false), (900, 600, true), (551, 700, false), (552, 700, true),
+            (900, 220, false),
+        ]
+        for (width, height, fits) in cases {
+            let note = NSRect(x: -1500, y: 300, width: width, height: height)
+            for placement in WritingPanelPlacement.allCases {
+                // Act.
+                let anchor = WritingPanelWindow.defaultTopLeft(size: size, placement: placement,
+                                                               in: screen, noteFrame: note)
+                let expected = WritingPanelWindow.defaultTopLeft(size: size, placement: placement,
+                                                                 in: fits ? note : screen)
+                // Assert: both axes use the same chosen area, including left/right alignment.
+                XCTAssertEqual(anchor, expected, "\(width) × \(height), \(placement)")
+                if fits {
+                    XCTAssertTrue(note.contains(NSRect(x: anchor.x, y: anchor.y - size.height,
+                                                       width: size.width, height: size.height)))
+                }
+            }
+        }
+    }
+
+    func test_writingPanel_automaticPlacement_isNotSavedAsCustomPosition() throws {
+        let note = try note()
+        let panel = WritingPanelWindow(defaults: defaults)
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        defer { panel.hide() }
+
+        panel.show(beside: note, size: NSSize(width: 544, height: 200))
+        XCTAssertNil(defaults.string(forKey: "WritingPanelTopLeft"))
+        panel.savePosition()
+        XCTAssertNotNil(defaults.string(forKey: "WritingPanelTopLeft"))
+
+        panel.show(beside: note, size: NSSize(width: 544, height: 200), placement: .left)
+        XCTAssertNil(defaults.string(forKey: "WritingPanelTopLeft"), "Changing alignment resets custom placement")
+    }
+
     func test_writingPanel_resizedAndReopened_preservesPlacement() throws {
         let note = try note()
         let otherNote = try self.note()
