@@ -9,7 +9,6 @@ import CanvasKit
 struct WindowEdgeBorder: View {
     @ObservedObject var state: WindowChromeState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("toolbarEdge") private var toolbarEdge = "left"
     /// Bumped on app/Space switches: the glass keeps its old backdrop sample until it is rebuilt.
     @State private var glassEpoch = 0
 
@@ -19,20 +18,6 @@ struct WindowEdgeBorder: View {
     static let topBand: CGFloat = 28
     /// Bottom of the band stays click-through so native top-edge resizing keeps working.
     static let resizeGrip: CGFloat = 4
-    /// Width of the side strip that holds the vertical tool bar, on the side chosen in Settings.
-    static let toolStrip: CGFloat = 44
-
-    /// Where the tool bar lives, from Settings: "left", "right", "bottom" (a strip in the ring) or
-    /// "overlay" (the floating capsule over the canvas, no strip).
-    static var edge: String { UserDefaults.standard.string(forKey: "toolbarEdge") ?? "left" }
-    /// Space the ring takes left, right and below the app window.
-    static func insets(for edge: String) -> (left: CGFloat, right: CGFloat, bottom: CGFloat) {
-        (edge == "left" ? toolStrip : margin, edge == "right" ? toolStrip : margin, edge == "bottom" ? toolStrip : margin)
-    }
-    static var leftInset: CGFloat { insets(for: edge).left }
-    static var rightInset: CGFloat { insets(for: edge).right }
-    static var bottomInset: CGFloat { insets(for: edge).bottom }
-
     // Tuning knobs for the native window corners on each macOS generation.
     private static let windowCornerRadius: CGFloat = {
         if #available(macOS 26, *) { 16 } else { 10 }
@@ -43,44 +28,13 @@ struct WindowEdgeBorder: View {
     private static let tint = Color(white: 0.22).opacity(0.7)
 
     var body: some View {
-        ZStack {
-            ring
-                .id(toolbarEdge) // the ring's geometry depends on the side; rebuild it when it flips
-                .allowsHitTesting(false)
-            // Outside the ring's no-hit-testing modifier, so the buttons take clicks.
-            if let settings = state.settings {
-                toolBarStrip(settings)
-            }
-        }
+        ring
+            .allowsHitTesting(false)
         // The panel is titled (for real traffic lights); without this SwiftUI keeps the ring
         // out of the titlebar, which is exactly where the top band is.
         .ignoresSafeArea()
         .opacity(state.showsBorder ? 1 : 0)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: state.showsBorder)
-    }
-
-    /// The tool bar in the strip beside or below the window; nothing in overlay mode.
-    @ViewBuilder private func toolBarStrip(_ settings: CanvasSettings) -> some View {
-        let inset = Self.insets(for: toolbarEdge)
-        switch toolbarEdge {
-        case "overlay":
-            EmptyView()
-        case "bottom":
-            ToolBar(settings: settings, bare: true)
-                .environment(\.colorScheme, .dark)
-                .frame(height: Self.toolStrip)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, Self.margin)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-        default:
-            ToolBar(settings: settings, axis: .vertical)
-                .environment(\.colorScheme, .dark)
-                .frame(width: Self.toolStrip)
-                .frame(maxHeight: .infinity)
-                .padding(.top, Self.topBand)
-                .padding(.bottom, inset.bottom)
-                .frame(maxWidth: .infinity, alignment: toolbarEdge == "right" ? .trailing : .leading)
-        }
     }
 
     /// Glass (or material) ring: the outer rounded rect minus the app window's rect, so the ring
@@ -92,7 +46,7 @@ struct WindowEdgeBorder: View {
             let w = geo.size.width
             let h = geo.size.height
             let m = Self.margin
-            let (left, right, bottom) = Self.insets(for: toolbarEdge)
+            let (left, right, bottom) = (m, m, m)
             let outer = CGRect(x: 0, y: 0, width: w, height: h)
             let inner = CGRect(x: left, y: Self.topBand, width: w - left - right, height: h - Self.topBand - bottom)
             let mask = Path { p in
@@ -210,11 +164,8 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
     private var libraryWindow: NSPanel?
     private var titleObservation: NSKeyValueObservation?
     private var resignObserver: NSObjectProtocol?
-    private var defaultsObserver: NSObjectProtocol?
     private var windowObservers: [NSObjectProtocol] = []
     private var windowObserver: NSObjectProtocol?
-    /// The lights' own x positions, captured before any shift for the tool strip.
-    private var lightBaseX: [CGFloat]?
     /// The title when editing began; non-nil while editing.
     private var titleBeforeEdit: String?
     private var fade: AnyCancellable?
@@ -288,11 +239,6 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
                 self?.panel.makeFirstResponder(nil)
             }
         fade = state.$showsBorder.sink { [weak self] shows in self?.fadeButtons(in: shows) }
-        // Moving the tool strip to the other side changes the panel's width.
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.syncFrame()
-            }
         windowObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.syncActionButtonStates()
@@ -314,7 +260,7 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
     /// The window's frame before the expand button filled the screen; nil when it is not filled.
     private var frameBeforeFill: NSRect?
 
-    /// Fills the screen with the edge ring still around it: the band above, the tool strip and margin
+    /// Fills the screen with the edge ring still around it: the band above and the margin
     /// beside and below. A second press restores the previous frame. The window never goes to a full-screen Space.
     @objc private func zoomApp() {
         guard let parent else { return }
@@ -324,11 +270,11 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
             return
         }
         guard let area = (parent.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let bottom = WindowEdgeBorder.bottomInset, left = WindowEdgeBorder.leftInset, right = WindowEdgeBorder.rightInset
+        let m = WindowEdgeBorder.margin
         frameBeforeFill = parent.frame
-        parent.setFrame(NSRect(x: area.minX + left, y: area.minY + bottom,
-                               width: area.width - left - right,
-                               height: area.height - bottom - WindowEdgeBorder.topBand), display: true, animate: true)
+        parent.setFrame(NSRect(x: area.minX + m, y: area.minY + m,
+                               width: area.width - 2 * m,
+                               height: area.height - m - WindowEdgeBorder.topBand), display: true, animate: true)
     }
 
     @objc private func newNote() {
@@ -433,23 +379,15 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
         parent = nil
     }
 
-    /// Child windows move with their parent but do not resize with it. Also redraws the lights,
-    /// since this runs whenever the app window gains or loses key.
+    /// Child windows move with their parent but do not resize with it.
     func syncFrame() {
         guard !isSuspended, let parent else { return }
         parent.hasShadow = false
         let m = WindowEdgeBorder.margin, f = parent.frame
-        let left = WindowEdgeBorder.leftInset, right = WindowEdgeBorder.rightInset, bottom = WindowEdgeBorder.bottomInset
-        panel.setFrame(NSRect(x: f.minX - left, y: f.minY - bottom, width: f.width + left + right,
-                              height: f.height + bottom + WindowEdgeBorder.topBand), display: true)
-        // The lights sit at the panel's left edge, `margin` from the window; with a wider strip
-        // on the left they move along with the window.
+        panel.setFrame(NSRect(x: f.minX - m, y: f.minY - m, width: f.width + 2 * m,
+                              height: f.height + m + WindowEdgeBorder.topBand), display: true)
+        // Redraws the lights, since this runs whenever the app window gains or loses key.
         let lights = buttons
-        let base = lightBaseX ?? lights.map { $0.frame.minX }
-        lightBaseX = base
-        for (light, x) in zip(lights, base) {
-            light.setFrameOrigin(NSPoint(x: x + left - m, y: light.frame.minY))
-        }
         lights.forEach { $0.needsDisplay = true }
         layoutTitle()
     }
@@ -468,12 +406,13 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
     private func layoutTitle() {
         guard let bar = titleField.superview, let close = buttons.first, let zoom = buttons.last else { return }
         let actionsWidth: CGFloat = CGFloat(actionButtons.count) * 24 + CGFloat(actionButtons.count - 1) * 4
-        let inset = WindowEdgeBorder.rightInset
+        // Clear of the ring's rounded top corner, so a button's hover outline never touches it.
+        let inset = WindowEdgeBorder.margin + 8
         // The whole gap between the lights and the icons, so a narrow window still shows most of the title.
         let left = zoom.frame.maxX + 8, right = bar.bounds.width - inset - actionsWidth - 6
         let height = titleField.intrinsicContentSize.height
         titleField.frame = NSRect(x: left, y: close.frame.midY - height / 2, width: max(0, right - left), height: height)
-        // The app window's right edge sits `rightInset` in from the panel's edge.
+        // The app window's right edge sits `margin` in from the panel's edge.
         var x = bar.bounds.width - inset
         for button in actionButtons.reversed() {
             x -= 24
@@ -540,9 +479,7 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
         if panel.isVisible, let parent {
             let p = NSEvent.mouseLocation
             if panel.frame.contains(p), !parent.frame.contains(p) {
-                let localPoint = panel.convertPoint(fromScreen: p)
-                if let resize = borderResize(at: p, parentFrame: parent.frame),
-                   (!isInToolStrip(localPoint) || isInToolStripGutter(localPoint)) {
+                if let resize = borderResize(at: p, parentFrame: parent.frame) {
                     resize.cursor.set()
                     return
                 }
@@ -603,32 +540,6 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
         syncFrame()
     }
 
-    /// True over the tool strip beside the window, below the band (panel-local coordinates).
-    private func isInToolStrip(_ event: NSEvent) -> Bool {
-        isInToolStrip(event.locationInWindow)
-    }
-
-    private func isInToolStrip(_ p: NSPoint) -> Bool {
-        guard p.y <= panel.frame.height - WindowEdgeBorder.topBand else { return false }
-        switch WindowEdgeBorder.edge {
-        case "overlay": return false
-        case "bottom": return p.y <= WindowEdgeBorder.toolStrip
-        case "right": return p.x >= panel.frame.width - WindowEdgeBorder.toolStrip
-        default: return p.x <= WindowEdgeBorder.toolStrip
-        }
-    }
-
-    private func isInToolStripGutter(_ point: NSPoint) -> Bool {
-        let gutter = (WindowEdgeBorder.toolStrip - 28) / 2
-        switch WindowEdgeBorder.edge {
-        case "bottom": return point.y <= gutter || point.y >= panel.frame.height - gutter
-        case "right": return point.x <= panel.frame.width - WindowEdgeBorder.toolStrip + gutter ||
-            point.x >= panel.frame.width - gutter
-        case "left": return point.x <= gutter || point.x >= WindowEdgeBorder.toolStrip - gutter
-        default: return false
-        }
-    }
-
     /// Moves the app window by the mouse delta since the press, in screen coordinates (the window
     /// moves under the pointer). Clicks on the traffic lights pass through untouched.
     private func handleBandMouse(_ event: NSEvent) -> Bool {
@@ -640,19 +551,12 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
             let hit = frame?.hitTest(frame!.convert(event.locationInWindow, from: nil))
             if hit is NSButton { return false }
             let point = NSEvent.mouseLocation
-            let localPoint = panel.convertPoint(fromScreen: point)
-            if let resize = borderResize(at: point, parentFrame: parent.frame),
-               (!isInToolStrip(event) || isInToolStripGutter(localPoint)) {
+            if let resize = borderResize(at: point, parentFrame: parent.frame) {
                 borderResize = resize
                 dragStartMouse = point
                 resizeStartFrame = parent.frame
                 pressConsumed = true
                 return true
-            }
-            // The tool strip's buttons are SwiftUI, not NSButtons: let the click reach them.
-            if isInToolStrip(event) {
-                if titleBeforeEdit != nil { panel.makeFirstResponder(nil) }
-                return false
             }
             if titleBeforeEdit != nil {
                 if isTitleHit(hit) { return false }   // moving the caret
@@ -690,7 +594,6 @@ final class WindowEdgeOverlay: NSObject, NSTextFieldDelegate {
     deinit {
         if let monitor { NSEvent.removeMonitor(monitor) }
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
-        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         detach()
     }

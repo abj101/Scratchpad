@@ -14,7 +14,6 @@ final class WindowChromeState: ObservableObject {
     /// The note library popover content; set by `ContentView`.
     var libraryView: (() -> AnyView)?
     /// Drives the tool strip in the border; set by `ContentView`.
-    @Published var settings: CanvasSettings?
 }
 
 /// Hides the window's native close / minimize / zoom buttons and drives the edge chrome
@@ -182,10 +181,9 @@ struct AutoHideTrafficLights: NSViewRepresentable {
         private func borderWanted() -> Bool {
             guard let window else { return false }
             let p = window.mouseLocationOutsideOfEventStream
-            // The tool strip sits outside the window on its side, wider than the edge slop.
-            let withinWindow = p.x >= -max(Self.edgeSlop, WindowEdgeBorder.leftInset) &&
-                p.x <= window.frame.width + max(Self.edgeSlop, WindowEdgeBorder.rightInset) &&
-                p.y >= -max(Self.edgeSlop, WindowEdgeBorder.bottomInset) &&
+            let withinWindow = p.x >= -max(Self.edgeSlop, WindowEdgeBorder.margin) &&
+                p.x <= window.frame.width + max(Self.edgeSlop, WindowEdgeBorder.margin) &&
+                p.y >= -max(Self.edgeSlop, WindowEdgeBorder.margin) &&
                 p.y <= window.frame.height + WindowEdgeBorder.topBand + Self.edgeSlop
             let nearEdge = p.x <= Self.edgeSlop || p.x >= window.frame.width - Self.edgeSlop ||
                 p.y <= Self.edgeSlop || p.y >= window.frame.height - Self.edgeSlop

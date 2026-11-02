@@ -28,7 +28,6 @@ struct ContentView: View {
                 }
                 chromeState.newNote = { [appState] in appState.createNote(in: appState.currentFolder) }
                 chromeState.libraryView = { [appState] in AnyView(LibraryPopover(appState: appState, library: appState.library)) }
-                chromeState.settings = canvasHandle.settings
             }
             .alert("Scratchpad", isPresented: errorBinding) {
                 Button("OK") {}
@@ -52,11 +51,9 @@ struct ContentView: View {
             // Sits under the chrome so a click anywhere but the color / width menu
             // (including the toolbar it is anchored to) simply closes that menu.
             .overlay { ToolMenuClickCatcher(settings: canvasHandle.settings) }
+            .overlay { EdgeToolBar(settings: canvasHandle.settings, handle: canvasHandle) }
             .overlay(alignment: .top) {
                 FloatingChrome(settings: canvasHandle.settings, handle: canvasHandle)
-            }
-            .overlay(alignment: .bottom) {
-                CanvasInputModeHint(settings: canvasHandle.settings)
             }
             .overlay {
                 WritingPanelModeHint(settings: canvasHandle.settings, handle: canvasHandle)
@@ -135,18 +132,9 @@ private extension AnyTransition {
 struct FloatingChrome: View {
     @ObservedObject var settings: CanvasSettings
     let handle: CanvasHandle
-    @AppStorage("toolbarEdge") private var toolbarEdge = "left"
-
-    private var isOverlay: Bool { toolbarEdge == "overlay" }
 
     var body: some View {
         VStack(spacing: FloatingChromeLayout.spacing) {
-            if isOverlay {
-                ToolBar(settings: settings)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: {
-                        handle.scrollView?.canvasView.setToolbarBottom($0)
-                    }
-            }
             if let menu = settings.toolMenu {
                 FloatingToolMenuView(settings: settings, menu: menu)
                     .id(menu)
@@ -159,7 +147,6 @@ struct FloatingChrome: View {
             }
         }
         .background(ArrowCursorRegion())
-        .onHover { handle.scrollView?.canvasView.setToolbarHovered($0) }
         .padding(.top, FloatingChromeLayout.topPadding)
         .environment(\.colorScheme, settings.chromeColorScheme)
         .animation(.spring(duration: 0.32, bounce: 0.12), value: settings.isEditingText)
@@ -172,12 +159,7 @@ struct FloatingChrome: View {
         // The document text moves with the bar, not with the style dropdown inside it.
         .onAppear {
             handle.scrollView?.canvasView.setFormattingBarShown(formattingBarShown)
-            if !isOverlay { handle.scrollView?.canvasView.setToolbarBottom(nil) }
-        }
-        // Without the floating bar the body starts at its stored origin again; the bar reports
-        // its own bottom when it comes back.
-        .onChange(of: isOverlay) { _, on in
-            if !on { handle.scrollView?.canvasView.setToolbarBottom(nil) }
+            handle.scrollView?.canvasView.setToolbarBottom(nil)
         }
         .onChange(of: formattingBarShown) { _, shown in
             handle.scrollView?.canvasView.setFormattingBarShown(shown)
@@ -280,14 +262,11 @@ extension View {
     }
 }
 
-/// Tools, the Writing mode and the stroke options, as icons with no backing bar.
+/// Tools, the Writing mode and the stroke options, as bare icons on the canvas edge.
 /// One divider splits the tools from the options; everything else is spaced evenly.
-/// Horizontal is the capsule (or bare, below the window); vertical is the bare strip on a side edge.
 struct ToolBar: View {
     @ObservedObject var settings: CanvasSettings
     var axis: Axis = .horizontal
-    /// Horizontal without the capsule, for the strip below the window.
-    var bare = false
 
     private var isWriting: Bool { settings.inputMode.usesLetterCell }
 
@@ -297,7 +276,6 @@ struct ToolBar: View {
 
     var body: some View {
         let vertical = axis == .vertical
-        let capsule = !vertical && !bare
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
         layout {
             ToolButton(symbol: "cursorarrow", help: "Select (1)", shortcut: "1", isOn: isSelected(.pointer)) { settings.selectTool(.pointer) }
@@ -311,17 +289,69 @@ struct ToolBar: View {
             StrokeBadge(settings: settings, menu: .color)
             StrokeBadge(settings: settings, menu: .width)
         }
-        .padding(.horizontal, capsule ? 12 : 0)
-        .padding(.top, capsule ? 4 : (vertical ? 8 : 0))
-        .padding(.bottom, capsule ? 6 : (vertical ? 8 : 0))
-        .frame(height: capsule ? FloatingChromeLayout.toolBarHeight : nil)
-        .background {
-            if capsule { Capsule().fill(.regularMaterial) }
+    }
+}
+
+/// The tool bar on the canvas edge chosen in Settings (top, bottom, left or right), faded in while
+/// the pointer is near that edge or a color / width menu is open. No backing: bare icons.
+private struct EdgeToolBar: View {
+    @ObservedObject var settings: CanvasSettings
+    let handle: CanvasHandle
+    @AppStorage("toolbarEdge") private var storedEdge = "left"
+    @State private var near = false
+    @State private var hideWork: DispatchWorkItem?
+
+    /// Hover zone thickness across the edge.
+    private static let zone: CGFloat = 44
+
+    private var edge: String { ["top", "bottom", "left", "right"].contains(storedEdge) ? storedEdge : "top" }
+    private var vertical: Bool { edge == "left" || edge == "right" }
+    private var shown: Bool { near || settings.toolMenu != nil }
+    private var alignment: Alignment {
+        switch edge {
+        case "right": .trailing
+        case "bottom": .bottom
+        case "top": .top
+        default: .leading
         }
-        .overlay {
-            if capsule { Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1) }
+    }
+
+    /// Shows at once; hides after a pause, so a brief slip off the edge doesn't snatch the bar away.
+    private func setNear(_ on: Bool) {
+        hideWork?.cancel()
+        if on { near = true; return }
+        let work = DispatchWorkItem { near = false }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    var body: some View {
+        ZStack(alignment: alignment) {
+            // Watches the pointer over the whole edge without taking clicks from the canvas.
+            Color.clear
+                .frame(width: vertical ? Self.zone : nil, height: vertical ? nil : Self.zone)
+                .background(HoverRegion { setNear($0) })
+            ToolBar(settings: settings, axis: vertical ? .vertical : .horizontal)
+                .padding(vertical ? .horizontal : .vertical, (Self.zone - 28) / 2)
+                .focusable(false) // never take keyboard focus from the canvas, which needs the pen key
+                // A hidden bar must not leave an arrow rect over the canvas.
+                .background { if shown { ArrowCursorRegion() } }
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(shown)
         }
-        .shadow(color: capsule ? .black.opacity(0.12) : .clear, radius: 10, y: 3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        .environment(\.colorScheme, settings.chromeColorScheme)
+        .animation(.easeInOut(duration: 0.25), value: shown)
+        // Entering Writing mode warps and locks the pointer, so no exit event ever arrives: drop the
+        // hover state by hand or the bar stays stuck on.
+        .onChange(of: settings.inputMode) {
+            hideWork?.cancel()
+            near = false
+            // The click on the bar may have moved focus off the canvas, which the pen key and trackpad need.
+            DispatchQueue.main.async {
+                if let canvas = handle.scrollView?.canvasView { canvas.window?.makeFirstResponder(canvas) }
+            }
+        }
     }
 }
 
@@ -434,13 +464,8 @@ private struct StrokeBadge: View {
 
 /// Native cursor rectangles keep controls independent of canvas redraws and hover animations.
 private struct ArrowCursorRegion: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { RegionView() }
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    private final class RegionView: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
-    }
+    func makeNSView(context: Context) -> ArrowCursorView { ArrowCursorView() }
+    func updateNSView(_ view: ArrowCursorView, context: Context) {}
 }
 
 /// Reports the pointer entering and leaving its bounds without intercepting clicks.
@@ -1135,16 +1160,6 @@ private struct InputModeHint: View {
         .allowsHitTesting(shown)
         .animation(.easeInOut(duration: 0.2), value: shown)
         .help("\(settings.activation.displayName) \(settings.penKey.displayName) to \(writing ? "write" : "draw")")
-    }
-}
-
-private struct CanvasInputModeHint: View {
-    @ObservedObject var settings: CanvasSettings
-
-    var body: some View {
-        if !settings.effectiveInputMode.usesLetterCell {
-            InputModeHint(settings: settings)
-        }
     }
 }
 

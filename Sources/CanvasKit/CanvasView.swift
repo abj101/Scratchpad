@@ -65,18 +65,11 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     var gesture: Gesture = .none
     private var pendingTextTap: NSPoint?
 
-    private var cursorFrame = 0
-    private var toolbarHovered = false
-    private var cursorAnimation: Timer?
     /// Eraser ring cursor: on-screen radius, its eased target, and a frame cache.
     private var eraserCursorRadius: CGFloat = 0
     private var eraserCursorTarget: CGFloat = 0
     private var eraserCursorAnimation: Timer?
     private var eraserCursorCache: [Int: NSCursor] = [:]
-    /// Frame of the dot → I-beam morph shown near text, and its animation toward `textCursorTarget`.
-    private var textCursorFrame = 0
-    private var textCursorTarget = 0
-    private var textCursorAnimation: Timer?
     private var lastMagnification: CGFloat = 0
     /// Magnification the visible region was last fully redrawn at. Zooming
     /// rescales existing tiles, so grid dots, outlines and LOD paths go stale
@@ -89,6 +82,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private var movePreview: (layer: CALayer, origin: CGRect)?
     private var cancellables: Set<AnyCancellable> = []
     private var resignKeySubscription: AnyCancellable?
+    private var cursorEnforcer: CFRunLoopObserver?
     private var resignKeyObserver: NSObjectProtocol?
     private var appObservers: [NSObjectProtocol] = []
 
@@ -482,8 +476,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     deinit {
         if let toolMenuMonitor { NSEvent.removeMonitor(toolMenuMonitor) }
-        cursorAnimation?.invalidate()
         eraserCursorAnimation?.invalidate()
+        if let cursorEnforcer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), cursorEnforcer, .commonModes) }
         cursorLock.unlock()
         findTask?.cancel()
         convertTask?.cancel()
@@ -630,6 +624,12 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         relativeSource.sink = penTap
         tabletSource.sink = penTap
         tabletSource.onStateChange = { [weak self] in self?.tabletStateDidChange() }
+        // While the pointer is locked it sits at the canvas center, which the writing panel's window
+        // can cover. A window under the pointer takes the trackpad's touches and presses, so it must
+        // let them through to the note, or no ink lands.
+        cursorLock.onChange = { [weak self] in
+            self?.writingPanel?.host?.writingWindow.ignoresMouseEvents = self?.cursorLock.isLocked ?? false
+        }
         // After the touch is processed: a math toggle swaps the input mode.
         tabletSource.onZoneTap = { [weak self] zone in DispatchQueue.main.async { self?.scribeZoneTapped(zone) } }
         // Ahead of menu key equivalents, so a ⌘ or ⌃ shortcut never counts as a lone tap.
@@ -674,7 +674,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                 self.tabletSource.penChanged(effective, timestamp: ProcessInfo.processInfo.systemUptime)
                 if self.settings.activation == .toggle, !self.settings.isToolMenuPresented {
                     if transition == .down { if !self.cursorLock.isLocked { self.cursorLock.lock(centeredIn: self) } } else { self.cursorLock.unlock() }
-                    self.window?.invalidateCursorRects(for: self)
                     self.tabletStateDidChange()
                 }
             } else {
@@ -744,7 +743,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                     self.cancelGesture()
                     self.releaseInput(dropTablet: false)
                     self.tabletSource.touchesChanged([], timestamp: ProcessInfo.processInfo.systemUptime)
-                    self.window?.invalidateCursorRects(for: self)
                     NSCursor.arrow.set()
                 } else {
                     DispatchQueue.main.async { [weak self] in
@@ -839,7 +837,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         if activeMode.usesLetterCell { leaveWriting() }
         activeMode = mode
         activeSource?.activate(in: self)
-        window?.invalidateCursorRects(for: self)
+        updateCursor()
         updateTrackingAreas()
         if mode.usesLetterCell { enterWriting() }
         if let morph {
@@ -872,9 +870,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         widthKeyHeld = false
         widthScrolled = false
         widthMenuOpenedByHold = false
-        cursorAnimation?.invalidate()
-        cursorAnimation = nil
-        cursorFrame = toolbarHovered ? Cursors.canvasToArrow.count - 1 : 0
         trackpadPressed = false
         penKeyMonitor.cancel()
         activeSource?.penChanged(.cancelled, timestamp: ProcessInfo.processInfo.systemUptime)
@@ -891,38 +886,35 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: $0)
                 .sink { [weak self] _ in
                     guard let self, !self.cursorLock.isLocked else { return }
-                    self.setToolbarHovered(true)
-                    self.snapCursorToArrow()
+                    NSCursor.arrow.set()
                 }
         }
+        // AppKit and the SwiftUI host reset the cursor on their own (to the arrow after a click, on
+        // every tracking-area crossing, ...), always after the canvas set its own. Re-applying the
+        // canvas's cursor once each pass of event handling is done gives it the last word in its zones.
+        // ponytail: one hit test per run-loop pass while the window is key; a swizzle of the host's
+        // cursorUpdate would be cheaper but private-behaviour dependent.
+        if let cursorEnforcer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), cursorEnforcer, .commonModes) }
+        cursorEnforcer = nil
+        guard let window else { return }
+        HostCursorHook.install(for: self, in: window)
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.applyCursor() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        cursorEnforcer = observer
     }
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        // Every mode tracks moves for the near-text cursor; pen mode also feeds relative input.
+        // Every mode tracks moves for the cursor; pen mode also feeds relative input.
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
     }
 
-    public override func mouseEntered(with event: NSEvent) {
-        guard pointerIsOverCanvas else { return }
-        if toolbarHovered { setToolbarHovered(false) } else { cursorFrame = 0 }
-        updateCursor()
-    }
 
-    public override func mouseExited(with event: NSEvent) {
-        // Onto chrome or out of the window: morph to the arrow rather than snapping (or leaving the dot behind).
-        setToolbarHovered(true)
-        // The morph timer stops once the pointer is outside the window frame, so land on the arrow now.
-        if let window, !window.frame.contains(NSEvent.mouseLocation), !cursorLock.isLocked { snapCursorToArrow() }
-    }
-
-    /// Lands on the arrow frame at once, for exits the morph timer can't finish.
-    private func snapCursorToArrow() {
-        cursorFrame = Cursors.canvasToArrow.count - 1
-        currentCursor().set()
-    }
+    public override func mouseEntered(with event: NSEvent) { applyCursor() }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
@@ -958,10 +950,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         lastMagnification = magnification
         updateTabletMapping()
         // The eraser ring is in screen points, so zooming changes its size.
-        if inputTool == .eraser, window != nil {
-            updateEraserCursor()
-            window?.invalidateCursorRects(for: self)
-        }
+        if inputTool == .eraser, window != nil { updateEraserCursor() }
     }
 
     func liveMagnifyWillStart() { isLiveMagnifying = true }
@@ -4651,12 +4640,13 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             gesture = .draw
             updateInputScale()
             send(.began, event)
+            applyCursor()
         }
     }
 
     public override func mouseMoved(with event: NSEvent) {
         guard activeMode == .pen else {
-            updateCursor()
+            applyCursor()
             return super.mouseMoved(with: event)
         }
         pointerMoved(event)
@@ -4665,14 +4655,16 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     func pointerMoved(_ event: NSEvent) {
         let p = viewToWorld(convert(event.locationInWindow, from: nil))
         relativeSource.pointerMoved(to: p, timestamp: event.timestamp)
-        updateCursor()
+        applyCursor()
     }
 
     public override func mouseDragged(with event: NSEvent) {
         pendingTextTap = nil
         if activeMode == .pen, case .none = gesture { pointerMoved(event) }
         switch gesture {
-        case .draw: send(.moved, event)
+        case .draw:
+            applyCursor()
+            send(.moved, event)
         case .select: selection.pointerDragged(to: worldPoint(event))
         case .none, .pan: break
         }
@@ -4699,6 +4691,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }
         pendingTextTap = nil
         gesture = .none
+        applyCursor()
         if penKeyDraws {
             relativeSource.penChanged(.down, timestamp: event.timestamp)
         }
@@ -4900,9 +4893,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         let view = TextBlockView(blockID: block.id, width: CGFloat(block.width), scale: CGFloat(block.scale))
         view.defaultFontSize = CGFloat(settings.defaultFontSize)
         view.setWritingToolsEnabled(settings.writingToolsEnabled)
-        // One cursor authority: the canvas morphs to the I-beam near text instead of
-        // each text view claiming its whole rect.
-        view.drawingCursor = { [weak self] in self?.currentCursor() }
+        // Text views only override the system cursor while drawing or erasing.
+        view.canvasCursor = { [weak self] in self?.intendedCursor() }
         view.onEquationOpen = { [weak self, weak view] equation, range, point in
             guard let self, let view else { return }
             view.textView.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
@@ -5115,10 +5107,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     // MARK: Cursors
 
-    public override func resetCursorRects() {
-        addCursorRect(visibleRect, cursor: currentCursor())
-    }
-
     func currentCursor() -> NSCursor {
         if settings.isToolMenuPresented {
             // The ring is the eraser's width readout. Keep it under the pointer while the
@@ -5127,12 +5115,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             return inputTool == .eraser && widthKeyHeld ? eraserCursor() : .arrow
         }
 
-        // The floating toolbar uses the same dot-to-arrow transition for every tool.
-        // Keep the eraser ring on the canvas, but let toolbar hover select its own cursor.
-        if toolbarHovered { return Cursors.canvasToArrow[cursorFrame] }
-
-        // A ring the size of the eraser disc, so its reach is visible before erasing.
-        if inputTool == .eraser { return eraserCursor() }
+        if let cursor = customCursor() { return cursor }
 
         // Resize arrows over a corner handle, and for the whole of a resize drag.
         if settings.tool == .pointer, selection.canResize, #available(macOS 15.0, *) {
@@ -5156,42 +5139,51 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             }
         }
 
-        if cursorFrame == 0 { return Cursors.canvasToIBeam[textCursorFrame] }
-        return Cursors.canvasToArrow[cursorFrame]
+        return .arrow
     }
 
-    /// Cursor updates must not overwrite the native cursor of an overlapping control.
-    /// Text views are part of the canvas; the equation editor keeps its own cursor.
-    private var pointerIsOverCanvas: Bool {
-        guard let window, let content = window.contentView else { return false }
+    /// The only custom cursors: the eraser ring (the size of the eraser disc, so its reach is visible
+    /// before erasing) and the pen's dot. Everything else, text included, gets the system cursor (nil).
+    func customCursor() -> NSCursor? {
+        if inputTool == .eraser { return eraserCursor() }
+        if inputTool == .pen, !activeMode.usesTabletInput { return Cursors.dot }
+        return nil
+    }
+
+    /// The canvas's cursor wherever it owns the pointer, nil where something else does. Zones:
+    /// - mid-stroke: the pen dot or eraser ring, wherever the pointer goes;
+    /// - off the canvas, chrome that hit-testing finds (tool bar buttons, find field), the equation
+    ///   editor, Writing mode's locked pointer: nil, theirs;
+    /// - chrome gaps (between bare tool bar icons, which SwiftUI hit-testing misses): the arrow;
+    /// - an editing text view: the dot or ring, else nil (its own I-beam);
+    /// - the rest of the canvas: the dot or ring, else the I-beam over text (unedited blocks don't
+    ///   hit-test, so ask the model), else the tool's cursor.
+    func intendedCursor() -> NSCursor? {
+        guard !cursorLock.isLocked, let window, window.isKeyWindow, let content = window.contentView else { return nil }
+        if case .draw = gesture { return customCursor() }
         let point = content.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        guard let hit = content.hitTest(point) else { return false }
-        if hit === self { return true }
-        if let editor = activeEquationEditor, hit.isDescendant(of: editor) { return false }
-        return hit.isDescendant(of: self)
+        guard content.bounds.contains(point), let hit = content.hitTest(point),
+              hit === self || hit.isDescendant(of: self) else { return nil }
+        if ArrowCursorView.covers(NSRect(origin: point, size: .zero).insetBy(dx: -0.5, dy: -0.5), in: window) { return .arrow }
+        if let editor = activeEquationEditor, hit.isDescendant(of: editor) { return nil }
+        if case .pan = gesture { return nil }
+        // The ring hands over to the arrow as soon as its rim, not its center, would leave the
+        // canvas (window edge) or reach chrome, so it never bleeds outside.
+        if inputTool == .eraser, !settings.isToolMenuPresented {
+            let r = eraserCursorRadius > 0 ? eraserCursorRadius : eraserScreenRadius
+            let ring = NSRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
+            if !content.bounds.contains(ring) || ArrowCursorView.covers(ring, in: window) { return .arrow }
+        }
+        if hit !== self { return settings.isToolMenuPresented ? nil : customCursor() }
+        let cursor = currentCursor()
+        let overText = cursor === NSCursor.arrow && !settings.isToolMenuPresented && layout == .canvas
+            && model.textBlock(at: viewToWorld(convert(point, from: content))) != nil
+        return overText ? .iBeam : cursor
     }
 
-    /// Within `radius` view points of a laid-out text line (or anywhere in a box being edited).
-    func pointNearText(_ point: NSPoint, radius: CGFloat = 12) -> Bool {
-        for view in textViews.values where view.superview === self {
-            guard view.frame.insetBy(dx: -radius, dy: -radius).contains(point) else { continue }
-            if view.isEditing, view !== documentBodyView { return true }
-            let textView = view.textView
-            guard let manager = textView.layoutManager, let container = textView.textContainer,
-                  textView.textStorage?.length ?? 0 > 0 else { continue }
-            let origin = textView.textContainerOrigin
-            let probe = textView.convert(NSRect(x: point.x - radius, y: point.y - radius,
-                                                width: radius * 2, height: radius * 2), from: self)
-                .offsetBy(dx: -origin.x, dy: -origin.y)
-            let glyphs = manager.glyphRange(forBoundingRect: probe, in: container)
-            guard glyphs.length > 0 else { continue }
-            var near = false
-            manager.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, _, stop in
-                if used.width > 0, used.intersects(probe) { near = true; stop.pointee = true }
-            }
-            if near { return true }
-        }
-        return false
+    /// Set the intended cursor if it isn't already showing.
+    private func applyCursor() {
+        if let cursor = intendedCursor(), NSCursor.current !== cursor { cursor.set() }
     }
 
     /// Eraser disc radius on screen: the chosen pen width, scaled by zoom.
@@ -5229,8 +5221,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             let diff = self.eraserCursorTarget - self.eraserCursorRadius
             if abs(diff) < 0.15 { self.eraserCursorRadius = self.eraserCursorTarget }
             else { self.eraserCursorRadius += diff * 0.35 }
-            if !self.cursorLock.isLocked, self.pointerIsOverCanvas { self.currentCursor().set() }
-            self.window?.invalidateCursorRects(for: self)
+            self.applyCursor()
             if self.eraserCursorRadius == self.eraserCursorTarget {
                 timer.invalidate()
                 self.eraserCursorAnimation = nil
@@ -5240,82 +5231,13 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    /// Morph between the canvas dot and the I-beam as the pointer nears or leaves text.
-    private func animateTextCursor(near: Bool) {
-        let target = near ? Cursors.canvasToIBeam.count - 1 : 0
-        guard target != textCursorTarget || (textCursorAnimation == nil && textCursorFrame != target) else { return }
-        textCursorTarget = target
-        textCursorAnimation?.invalidate()
-        textCursorAnimation = nil
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            textCursorFrame = target
-            return currentCursor().set()
-        }
-        let timer = Timer(timeInterval: 0.015, repeats: true) { [weak self] timer in
-            guard let self else { return timer.invalidate() }
-            if self.textCursorFrame != target { self.textCursorFrame += self.textCursorFrame < target ? 1 : -1 }
-            if !self.cursorLock.isLocked, self.pointerIsOverCanvas, case .none = self.gesture { self.currentCursor().set() }
-            if self.textCursorFrame == target {
-                timer.invalidate()
-                self.textCursorAnimation = nil
-                self.window?.invalidateCursorRects(for: self)
-            }
-        }
-        textCursorAnimation = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    /// Called by the floating toolbar; native cursor frames also work over SwiftUI controls.
-    public func setToolbarHovered(_ hovered: Bool) {
-        guard toolbarHovered != hovered else { return }
-        toolbarHovered = hovered
-        cursorAnimation?.invalidate()
-        cursorAnimation = nil
-        let target = hovered ? Cursors.canvasToArrow.count - 1 : 0
-        guard !cursorLock.isLocked else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            cursorFrame = target
-            currentCursor().set()
-            return
-        }
-        let timer = Timer(timeInterval: 0.015, repeats: true) { [weak self] timer in
-            guard let self, let window = self.window, window.isKeyWindow,
-                  window.frame.contains(NSEvent.mouseLocation),
-                  !self.cursorLock.isLocked,
-                  hovered || self.visibleRect.contains(self.convert(window.mouseLocationOutsideOfEventStream, from: nil)) else {
-                timer.invalidate()
-                return
-            }
-            if !hovered, !self.pointerIsOverCanvas {
-                timer.invalidate()
-                self.cursorAnimation = nil
-                self.cursorFrame = 0
-                return
-            }
-            if self.cursorFrame != target { self.cursorFrame += self.cursorFrame < target ? 1 : -1 }
-            self.currentCursor().set()
-            if self.cursorFrame == target {
-                timer.invalidate()
-                self.cursorAnimation = nil
-                window.invalidateCursorRects(for: self)
-            }
-        }
-        cursorAnimation = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
+    /// Tool or mode changed: rebuild every cursor rect (the canvas's and each text view's) and
+    /// set the new cursor now, without waiting for the pointer to move.
     private func updateCursor() {
         guard let window else { return }
         updateEraserCursor()
-        window.invalidateCursorRects(for: self)
-        if layout == .document, let body = documentBodyView { window.invalidateCursorRects(for: body.textView) }
-        let mouse = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        var idle = false
-        if case .none = gesture { idle = true }
-        let overCanvas = visibleRect.contains(mouse) && pointerIsOverCanvas
-        animateTextCursor(near: overCanvas && idle && !cursorLock.isLocked && !penKeyMonitor.isPenDown
-                          && !toolbarHovered && pointNearText(mouse))
-        if overCanvas, idle { currentCursor().set() }
+        window.resetCursorRects()
+        applyCursor()
     }
 
     // MARK: Keyboard
@@ -5424,8 +5346,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private func refreshWidthCursor() {
         guard inputTool == .eraser else { return }
         updateEraserCursor()
-        window?.invalidateCursorRects(for: self)
-        if !cursorLock.isLocked, pointerIsOverCanvas { currentCursor().set() }
+        applyCursor()
     }
 
     private func releaseWidthKey(_ event: NSEvent) -> Bool {

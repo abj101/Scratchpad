@@ -158,14 +158,14 @@ struct SettingsView: View {
             Toggle("Show shortcut labels under tools", isOn: $showToolbarShortcutLabels)
                 .help("Show the key (1, 2, Q, W…) under each tool bar button")
             Picker("Toolbar placement", selection: $toolbarEdge) {
+                Text("Top").tag("top")
+                Text("Bottom").tag("bottom")
                 Text("Left").tag("left")
                 Text("Right").tag("right")
-                Text("Bottom").tag("bottom")
-                Text("Overlay").tag("overlay")
             }
-            .help("Where the tool bar sits: on a window edge (shown on hover), or floating over the note")
+            .help("Which canvas edge the tool bar sits on; it appears when the pointer nears that edge")
             Toggle("Always show window border", isOn: $alwaysShowBorder)
-                .help("Keep the glass border, tool bar strip and window buttons visible instead of showing them on hover")
+                .help("Keep the glass border and window buttons visible instead of showing them on hover")
             Toggle("Infinite canvas", isOn: Binding(
                 get: { settings.defaultLayout == .canvas },
                 set: { settings.defaultLayout = $0 ? .canvas : .document }

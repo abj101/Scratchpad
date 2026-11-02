@@ -8,6 +8,22 @@ final class WritingPanelWindow: NSPanel {
     static let minimumNoteHeight: CGFloat = 600
     private var placement = WritingPanelPlacement.attached
     private var noteObservers: [NSObjectProtocol] = []
+    /// Set while fading out; a show during the fade cancels the pending removal.
+    private var isFadingOut = false
+    private var fadeTarget: CGFloat = 1
+
+    private func fade(to alpha: CGFloat, then done: (() -> Void)? = nil) {
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        fadeTarget = alpha
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = reduce ? 0 : 0.18
+            animator().alphaValue = alpha
+        } completionHandler: { [weak self] in
+            // An interrupted or dropped animation must not leave the panel stuck transparent.
+            if let self, self.fadeTarget == alpha { self.alphaValue = alpha }
+            done?()
+        }
+    }
 
     /// Holds the panel and pill, and routes clicks.
     let content = WritingPanelContentView()
@@ -56,7 +72,11 @@ final class WritingPanelWindow: NSPanel {
                 }
             }
         }
-        if !isVisible { orderFront(nil) }
+        if isFadingOut || !isVisible {
+            if !isVisible { alphaValue = 0; orderFront(nil) }
+            isFadingOut = false
+            fade(to: 1)
+        }
     }
 
     /// Screen-bottom alignment, or centered inside/below the note for Attached.
@@ -93,9 +113,14 @@ final class WritingPanelWindow: NSPanel {
 
     func hide() {
         stopObservingNote()
-        guard isVisible || parent != nil else { return }
-        parent?.removeChildWindow(self)
-        orderOut(nil)
+        guard (isVisible || parent != nil), !isFadingOut else { return }
+        isFadingOut = true
+        fade(to: 0) { [weak self] in
+            guard let self, self.isFadingOut else { return }
+            self.isFadingOut = false
+            self.parent?.removeChildWindow(self)
+            self.orderOut(nil)
+        }
     }
 }
 

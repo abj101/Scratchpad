@@ -10,6 +10,8 @@ public final class CursorLock {
     public private(set) var isLocked = false
     /// True while any lock is held; read by window chrome that must stay out of the way.
     public private(set) static var isAnyLocked = false
+    /// Fired after every lock or unlock.
+    public var onChange: (() -> Void)?
 
     private var didWarp = false
     private var didDissociate = false
@@ -31,6 +33,7 @@ public final class CursorLock {
         }
         isLocked = didDissociate || didHide
         Self.isAnyLocked = isLocked
+        onChange?()
     }
 
     public func unlock() {
@@ -44,6 +47,7 @@ public final class CursorLock {
         }
         isLocked = false
         Self.isAnyLocked = false
+        onChange?()
     }
 
     // MARK: Warp

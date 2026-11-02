@@ -31,8 +31,9 @@ final class TextBlockView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
     var onFocusChange: ((Bool) -> Void)?
     var onBeforeCopy: (() -> Void)?
     var onMouseDown: (() -> Void)?
-    var drawingCursor: (() -> NSCursor?)? {
-        didSet { (textView as? BlockTextView)?.drawingCursor = drawingCursor }
+    /// The canvas's cursor at the pointer, nil where the canvas leaves it to others.
+    var canvasCursor: (() -> NSCursor?)? {
+        didSet { (textView as? BlockTextView)?.canvasCursor = canvasCursor }
     }
     var onPasteCanvasObjects: (() -> Bool)? {
         didSet { (textView as? BlockTextView)?.onPasteCanvasObjects = onPasteCanvasObjects }
@@ -477,7 +478,7 @@ private final class BlockTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     var onBeforeCopy: (() -> Void)?
     var onMouseDown: (() -> Void)?
-    var drawingCursor: (() -> NSCursor?)?
+    var canvasCursor: (() -> NSCursor?)?
     var onSelectAll: (() -> Void)?
     var onTextSelectionChanged: (() -> Void)?
     var clickBelowToEnd = false
@@ -486,25 +487,24 @@ private final class BlockTextView: NSTextView {
     /// Track the last-selected range to detect changes (excluding automatic updates).
     private var lastNotifiedSelectionRange = NSRange(location: 0, length: 0)
 
+    // The canvas decides the cursor over text (its tool, chrome floating above, the stroke under
+    // way). NSTextView's own I-beam handling (rects, enter, moves, cursor updates; it sets the
+    // I-beam even when unselectable) runs only while editing and directly under the pointer.
+
     override func resetCursorRects() {
-        if let cursor = drawingCursor?() {
-            addCursorRect(visibleRect, cursor: cursor)
-        } else {
-            super.resetCursorRects()
-        }
+        if isEditable { super.resetCursorRects() }
     }
 
-    override func cursorUpdate(with event: NSEvent) {
-        if let cursor = drawingCursor?() { cursor.set() }
-        else { super.cursorUpdate(with: event) }
-    }
+    override func cursorUpdate(with event: NSEvent) { applyCursor { super.cursorUpdate(with: event) } }
+    override func mouseEntered(with event: NSEvent) { applyCursor { super.mouseEntered(with: event) } }
+    override func mouseMoved(with event: NSEvent) { applyCursor { super.mouseMoved(with: event) } }
 
-    override func mouseMoved(with event: NSEvent) {
-        if let cursor = drawingCursor?() {
-            cursor.set()
-        } else {
-            super.mouseMoved(with: event)
-        }
+    private func applyCursor(otherwise native: () -> Void) {
+        if let cursor = canvasCursor?() { return cursor.set() }
+        guard isEditable, let window, let content = window.contentView,
+              let hit = content.hitTest(content.convert(window.mouseLocationOutsideOfEventStream, from: nil)),
+              hit === self || hit.isDescendant(of: self) else { return }
+        native()
     }
 
     override func becomeFirstResponder() -> Bool {
