@@ -176,19 +176,50 @@ public final class EquationAttachment: NSTextAttachment {
     }
 
     private static func previewImage(_ data: Data) -> NSImage? {
-        guard let provider = CGDataProvider(data: data as CFData), CGPDFDocument(provider) != nil else { return nil }
-        return NSImage(data: data)
+        guard let provider = CGDataProvider(data: data as CFData), CGPDFDocument(provider) != nil,
+              let pdf = NSImage(data: data) else { return nil }
+        guard let bitmap = bitmap(size: pdf.size, draw: { pdf.draw(in: CGRect(origin: .zero, size: pdf.size)) }) else {
+            return pdf
+        }
+        let image = NSImage(size: pdf.size)
+        image.addRepresentation(bitmap)
+        for representation in pdf.representations { image.addRepresentation(representation) }
+        return image
     }
 
     private static func sourceImage(_ latex: String, fontSize: Double) -> NSImage {
         let font = NSFont.systemFont(ofSize: fontSize)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
         let size = (latex as NSString).size(withAttributes: attrs)
-        let image = NSImage(size: NSSize(width: max(size.width, fontSize), height: max(size.height, fontSize)))
-        image.lockFocus()
-        (latex as NSString).draw(at: .zero, withAttributes: attrs)
-        image.unlockFocus()
+        let imageSize = NSSize(width: max(size.width, fontSize), height: max(size.height, fontSize))
+        let image = NSImage(size: imageSize)
+        if let bitmap = bitmap(size: imageSize, draw: { (latex as NSString).draw(at: .zero, withAttributes: attrs) }) {
+            image.addRepresentation(bitmap)
+        } else {
+            image.lockFocus()
+            (latex as NSString).draw(at: .zero, withAttributes: attrs)
+            image.unlockFocus()
+        }
         return image
+    }
+
+    /// AppKit needs an 8-bit bitmap to serialize attachment images as PNG in RTFD.
+    private static func bitmap(size: NSSize, draw: () -> Void) -> NSBitmapImageRep? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        let scale = min(2, 2048 / max(size.width, size.height))
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                           pixelsWide: max(1, Int(ceil(size.width * scale))),
+                                           pixelsHigh: max(1, Int(ceil(size.height * scale))),
+                                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                           isPlanar: false, colorSpaceName: .deviceRGB,
+                                           bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        bitmap.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        draw()
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap
     }
 }
 

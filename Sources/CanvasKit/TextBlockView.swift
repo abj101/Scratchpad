@@ -245,6 +245,7 @@ final class TextBlockView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
         lm.ensureLayout(for: tc)
         if range.location >= textStorage.length { return endCaretRect() }
         let glyph = lm.glyphIndexForCharacter(at: range.location)
+        guard glyph < lm.numberOfGlyphs else { return endCaretRect() }
         let rect = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         return CGRect(x: (rect.minX + Self.inset.width) * scale,
                       y: (rect.minY + Self.inset.height) * scale,

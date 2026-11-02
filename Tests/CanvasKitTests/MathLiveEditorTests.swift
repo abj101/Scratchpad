@@ -4,7 +4,7 @@ import XCTest
 @testable import CanvasKit
 
 @MainActor final class MathLiveEditorTests: XCTestCase {
-    func testBundledMathLiveLoadsOfflineEditsAndRendersPDF() async throws {
+    func test_mathLiveEditor_bundledMathLiveLoads_offlineEditsAndRendersPDF() async throws {
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "\\frac{1}{2}", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
@@ -211,7 +211,7 @@ import XCTest
         window.close()
     }
 
-    func testStructuresOpenTheirSlotsAndFillFromEitherSide() async throws {
+    func test_mathLiveEditor_structuresOpenTheirSlots_andFillFromEitherSide() async throws {
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
@@ -368,39 +368,97 @@ import XCTest
         XCTAssertNil(loadFailure)
     }
 
-    func testEmptySlotShowsACaretNotABlinkingSelectionBox() async throws {
-        _ = NSApplication.shared
-        let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
-        editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
-        let window = makeOffscreenWindow(for: editor)
-        window.orderFront(nil)
-        defer { window.close() }
-        for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
+    func test_mathField_emptySlot_rendersSingleCaret() async throws {
+        do {
+            _ = NSApplication.shared
+            let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
+            editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
+            let window = makeOffscreenWindow(for: editor)
+            window.orderFront(nil)
+            defer { window.close() }
+            for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
 
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "sqrt")])
-        await flush(editor)
-        let result = try await evaluate(editor, """
-        (()=>{const mf=document.getElementById('mf');const sel=mf.shadowRoot.querySelector('.ML__selection');
-        if(!sel)return null;const box=getComputedStyle(sel);const caret=getComputedStyle(sel,'::after');
-        const container=getComputedStyle(mf.shadowRoot.querySelector('.ML__container'));
-        return {cls:mf.className,background:box.backgroundColor,animation:box.animationName,
-        caretAnimation:caret.animationName,caretColor:caret.backgroundColor,caretWidth:caret.width,
-        placeholderColor:container.getPropertyValue('--_selection-color').trim()};})()
-        """)
-        let style = try XCTUnwrap(result as? [String: String])
-        XCTAssertEqual(style["cls"], "ml-slot-caret", "An empty slot must be flagged for the caret style")
-        XCTAssertEqual(style["background"], "rgba(0, 0, 0, 0)",
-                       "A focused empty slot must not paint its selection box")
-        XCTAssertEqual(style["animation"], "none",
-                       "The whole slot box must never blink; only the caret should")
-        XCTAssertEqual(style["placeholderColor"], "#bdbdbd",
-                       "The fill-in box must stay light gray, not white")
-        XCTAssertEqual(style["caretAnimation"], "ML__caret-blink",
-                       "The slot must reuse MathLive's standard blinking caret")
-        XCTAssertNotEqual(style["caretWidth"], "0px", "The slot caret must be visible")
-        XCTAssertFalse(["transparent", "rgba(0, 0, 0, 0)"].contains(style["caretColor"] ?? ""),
-                       "The slot caret must use the accent caret color")
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "sqrt")])
+            await flush(editor)
+            let result = try await evaluate(editor, """
+            (()=>{const mf=document.getElementById('mf');const sel=mf.shadowRoot.querySelector('.ML__selection');
+            if(!sel)return null;const box=getComputedStyle(sel);const caret=getComputedStyle(sel,'::after');
+            const container=getComputedStyle(mf.shadowRoot.querySelector('.ML__container'));
+            return {cls:mf.className,background:box.backgroundColor,animation:box.animationName,
+            caretAnimation:caret.animationName,caretColor:caret.backgroundColor,caretWidth:caret.width,
+            placeholderColor:container.getPropertyValue('--_selection-color').trim()};})()
+            """)
+            let style = try XCTUnwrap(result as? [String: String])
+            XCTAssertEqual(style["cls"], "ml-slot-caret", "An empty slot must be flagged for the caret style")
+            XCTAssertEqual(style["background"], "rgba(0, 0, 0, 0)",
+                           "A focused empty slot must not paint its selection box")
+            XCTAssertEqual(style["animation"], "none",
+                           "The whole slot box must never blink; only the caret should")
+            XCTAssertEqual(style["placeholderColor"], "#bdbdbd",
+                           "The fill-in box must stay light gray, not white")
+            XCTAssertEqual(style["caretAnimation"], "ML__caret-blink",
+                           "The slot must reuse MathLive's standard blinking caret")
+            XCTAssertNotEqual(style["caretWidth"], "0px", "The slot caret must be visible")
+            XCTAssertFalse(["transparent", "rgba(0, 0, 0, 0)"].contains(style["caretColor"] ?? ""),
+                           "The slot caret must use the accent caret color")
+        }
+        do {
+            _ = NSApplication.shared
+            let (editor, window) = try await mountedEditor()
+            defer { window.close() }
+
+            func caretCount() async throws -> (Int, String) {
+                let json = try await editor.webView.evaluateJavaScript("""
+                  (function(){
+                    const mf=document.getElementById('mf'); const root=mf.shadowRoot;
+                    // The bar is the caret's `::after`; the element itself always paints nothing.
+                    const carets=[...root.querySelectorAll('.ML__caret,.ML__text-caret,.ML__latex-caret')];
+                    const visible=carets.filter(caret=>getComputedStyle(caret,'::after').visibility!=='hidden').length;
+                    const bars=[...root.querySelectorAll('.ML__selection')].filter(selection=>
+                      mf.classList.contains('ml-slot-caret') && getComputedStyle(selection,'::after').width!=='0px').length;
+                    return JSON.stringify({carets:visible, hidden:carets.length-visible, bars, pos:mf.position, last:mf.lastOffset, value:mf.value});
+                  })()
+                """) as? String ?? "nil"
+                guard let data = json.data(using: .utf8),
+                      let state = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (-1, json) }
+                return ((state["carets"] as? Int ?? 0) + (state["bars"] as? Int ?? 0), json)
+            }
+
+            let sources = [#"\int_0^1"#, #"\int_{}^{}"#, #"\oint_0^1"#, "x^{2}+y",
+                           #"\sqrt{x}+x^{2}"#, #"\frac{a}{b}"#, #"\lim_{x\to0}"#, "x_{a}^{b}"]
+            for source in sources {
+                editor.setLatex(source, fontSize: CGFloat(24))
+                try await Task.sleep(for: .milliseconds(60))
+                let last = try await editor.webView.evaluateJavaScript("document.getElementById('mf').lastOffset") as? Int ?? 0
+                for position in 0...last {
+                    _ = try await editor.webView.evaluateJavaScript("document.getElementById('mf').position = \(position)")
+                    try await Task.sleep(for: .milliseconds(60))
+                    let (total, json) = try await caretCount()
+                    XCTAssertLessThanOrEqual(total, 1, "\(source) at \(position) must paint one caret: \(json)")
+                }
+                for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
+                    _ = try await editor.webView.evaluateJavaScript("""
+                      (function(){const box=document.getElementById('mf').getBoundingClientRect();
+                        window.mathLive.focusAt(box.left+box.width*\(fraction), box.top+box.height*0.3);})()
+                    """)
+                    try await Task.sleep(for: .milliseconds(60))
+                    let (total, json) = try await caretCount()
+                    XCTAssertLessThanOrEqual(total, 1, "\(source) click at \(fraction) must paint one caret: \(json)")
+                }
+            }
+
+            // The app's own path: a written integral, then its limits.
+            editor.setLatex("", fontSize: CGFloat(24))
+            try await Task.sleep(for: .milliseconds(60))
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "int")])
+            try await Task.sleep(for: .milliseconds(80))
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "0", role: .subscript)])
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "1", role: .superscript)])
+            try await Task.sleep(for: .milliseconds(120))
+            let (total, json) = try await caretCount()
+            XCTAssertLessThanOrEqual(total, 1, "The written integral must paint one caret: \(json)")
+        }
     }
 
     /// MathLive can paint two carets for one selection: an operator with side scripts
@@ -409,212 +467,160 @@ import XCTest
     /// of step, so at most one *visible* caret may ever stand on the field. While the slot bar
     /// is the caret, MathLive's own carets stay in the DOM but hidden: removing them from the
     /// render that just added them left the stale one standing.
-    func testFieldNeverPaintsMoreThanOneCaret() async throws {
-        _ = NSApplication.shared
-        let (editor, window) = try await mountedEditor()
-        defer { window.close() }
 
-        func caretCount() async throws -> (Int, String) {
-            let json = try await editor.webView.evaluateJavaScript("""
-              (function(){
-                const mf=document.getElementById('mf'); const root=mf.shadowRoot;
-                // The bar is the caret's `::after`; the element itself always paints nothing.
-                const carets=[...root.querySelectorAll('.ML__caret,.ML__text-caret,.ML__latex-caret')];
-                const visible=carets.filter(caret=>getComputedStyle(caret,'::after').visibility!=='hidden').length;
-                const bars=[...root.querySelectorAll('.ML__selection')].filter(selection=>
-                  mf.classList.contains('ml-slot-caret') && getComputedStyle(selection,'::after').width!=='0px').length;
-                return JSON.stringify({carets:visible, hidden:carets.length-visible, bars, pos:mf.position, last:mf.lastOffset, value:mf.value});
-              })()
-            """) as? String ?? "nil"
-            guard let data = json.data(using: .utf8),
-                  let state = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (-1, json) }
-            return ((state["carets"] as? Int ?? 0) + (state["bars"] as? Int ?? 0), json)
-        }
 
-        let sources = [#"\int_0^1"#, #"\int_{}^{}"#, #"\oint_0^1"#, "x^{2}+y",
-                       #"\sqrt{x}+x^{2}"#, #"\frac{a}{b}"#, #"\lim_{x\to0}"#, "x_{a}^{b}"]
-        for source in sources {
-            editor.setLatex(source, fontSize: CGFloat(24))
-            try await Task.sleep(for: .milliseconds(60))
-            let last = try await editor.webView.evaluateJavaScript("document.getElementById('mf').lastOffset") as? Int ?? 0
-            for position in 0...last {
-                _ = try await editor.webView.evaluateJavaScript("document.getElementById('mf').position = \(position)")
-                try await Task.sleep(for: .milliseconds(60))
-                let (total, json) = try await caretCount()
-                XCTAssertLessThanOrEqual(total, 1, "\(source) at \(position) must paint one caret: \(json)")
+    func test_mathField_deletion_removesStructuresAndEmptyOperators() async throws {
+        do {
+            _ = NSApplication.shared
+            let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
+            editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
+            let window = makeOffscreenWindow(for: editor)
+            window.orderFront(nil)
+            defer { window.close() }
+            for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
+
+            func backspace(_ count: Int) async {
+                for _ in 0..<count {
+                    _ = try? await editor.webView.evaluateJavaScript(
+                        "document.getElementById('mf').dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}))")
+                    await flush(editor)
+                }
             }
-            for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
-                _ = try await editor.webView.evaluateJavaScript("""
-                  (function(){const box=document.getElementById('mf').getBoundingClientRect();
-                    window.mathLive.focusAt(box.left+box.width*\(fraction), box.top+box.height*0.3);})()
-                """)
-                try await Task.sleep(for: .milliseconds(60))
-                let (total, json) = try await caretCount()
-                XCTAssertLessThanOrEqual(total, 1, "\(source) click at \(fraction) must paint one caret: \(json)")
-            }
-        }
 
-        // The app's own path: a written integral, then its limits.
-        editor.setLatex("", fontSize: CGFloat(24))
-        try await Task.sleep(for: .milliseconds(60))
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "int")])
-        try await Task.sleep(for: .milliseconds(80))
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "0", role: .subscript)])
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "1", role: .superscript)])
-        try await Task.sleep(for: .milliseconds(120))
-        let (total, json) = try await caretCount()
-        XCTAssertLessThanOrEqual(total, 1, "The written integral must paint one caret: \(json)")
-    }
-
-    func testDeletingStructuresRemovesThemCleanlyWithoutLeftovers() async throws {
-        _ = NSApplication.shared
-        let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
-        editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
-        let window = makeOffscreenWindow(for: editor)
-        window.orderFront(nil)
-        defer { window.close() }
-        for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
-
-        func backspace(_ count: Int) async {
-            for _ in 0..<count {
-                _ = try? await editor.webView.evaluateJavaScript(
-                    "document.getElementById('mf').dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}))")
-                await flush(editor)
-            }
-        }
-
-        // A root: the radicand goes first, then the radical itself.
-        editor.setLatex(#"\sqrt{x}"#, fontSize: CGFloat(24))
-        await flush(editor)
-        await backspace(1)
-        XCTAssertEqual(editor.latex, #"\sqrt{}"#, "Backspace must delete the radicand in one press")
-        await backspace(1)
-        XCTAssertEqual(editor.latex, "", "The emptied radical must delete on the next press")
-
-        // A big operator is one unit: the first press selects it whole, limits included, and
-        // the next press takes it.
-        var ranges: [[Int]] = []
-        editor.onSelectionChange = { ranges = $0 }
-        editor.setLatex(#"\int\limits_0^1"#, fontSize: CGFloat(24))
-        await flush(editor)
-        await backspace(1)
-        XCTAssertEqual(editor.latex, #"\int\limits_0^1"#,
-                       "A filled operator must be selected first, not emptied one slot at a time")
-        XCTAssertEqual(ranges.first?.count, 2, "The first press must put a selection up: \(ranges)")
-        XCTAssertGreaterThan((ranges.first?[1] ?? 0) - (ranges.first?[0] ?? 0), 1,
-                             "The whole operator must be selected: \(ranges)")
-        await backspace(1)
-        XCTAssertEqual(editor.latex, "", "The next press must take the selected operator")
-
-        // A summation and a limit likewise.
-        for source in [#"\sum\limits_{i=1}^{n}"#, #"\lim_{x\to0}"#] {
-            editor.setLatex(source, fontSize: CGFloat(24))
+            // A root: the radicand goes first, then the radical itself.
+            editor.setLatex(#"\sqrt{x}"#, fontSize: CGFloat(24))
             await flush(editor)
+            await backspace(1)
+            XCTAssertEqual(editor.latex, #"\sqrt{}"#, "Backspace must delete the radicand in one press")
+            await backspace(1)
+            XCTAssertEqual(editor.latex, "", "The emptied radical must delete on the next press")
+
+            // A big operator is one unit: the first press selects it whole, limits included, and
+            // the next press takes it.
+            var ranges: [[Int]] = []
+            editor.onSelectionChange = { ranges = $0 }
+            editor.setLatex(#"\int\limits_0^1"#, fontSize: CGFloat(24))
+            await flush(editor)
+            await backspace(1)
+            XCTAssertEqual(editor.latex, #"\int\limits_0^1"#,
+                           "A filled operator must be selected first, not emptied one slot at a time")
+            XCTAssertEqual(ranges.first?.count, 2, "The first press must put a selection up: \(ranges)")
+            XCTAssertGreaterThan((ranges.first?[1] ?? 0) - (ranges.first?[0] ?? 0), 1,
+                                 "The whole operator must be selected: \(ranges)")
+            await backspace(1)
+            XCTAssertEqual(editor.latex, "", "The next press must take the selected operator")
+
+            // A summation and a limit likewise.
+            for source in [#"\sum\limits_{i=1}^{n}"#, #"\lim_{x\to0}"#] {
+                editor.setLatex(source, fontSize: CGFloat(24))
+                await flush(editor)
+                await backspace(2)
+                XCTAssertEqual(editor.latex, "", "\(source) must delete without leftovers")
+            }
+
+            // A multi-symbol expression deletes one symbol at a time.
+            editor.setLatex("x+y", fontSize: CGFloat(24))
+            await flush(editor)
+            await backspace(1)
+            XCTAssertEqual(editor.latex, "x+", "A plain expression must delete its last symbol immediately")
             await backspace(2)
-            XCTAssertEqual(editor.latex, "", "\(source) must delete without leftovers")
+            XCTAssertEqual(editor.latex, "", "The remaining symbols must delete one at a time")
+
+            // The routed navigation delete (Scribe mode) takes the same two presses.
+            editor.setLatex(#"\int\limits_0^1"#, fontSize: CGFloat(24))
+            await flush(editor)
+            for _ in 0..<2 { editor.navigate("delete"); await flush(editor) }
+            XCTAssertEqual(editor.latex, "", "The routed Delete must clear the integral too")
         }
+        do {
+            _ = NSApplication.shared
+            let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
+            editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
+            let window = makeOffscreenWindow(for: editor)
+            window.orderFront(nil)
+            defer { window.close() }
+            for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
 
-        // A multi-symbol expression deletes one symbol at a time.
-        editor.setLatex("x+y", fontSize: CGFloat(24))
-        await flush(editor)
-        await backspace(1)
-        XCTAssertEqual(editor.latex, "x+", "A plain expression must delete its last symbol immediately")
-        await backspace(2)
-        XCTAssertEqual(editor.latex, "", "The remaining symbols must delete one at a time")
+            func backspace(_ count: Int) async {
+                for _ in 0..<count {
+                    _ = try? await editor.webView.evaluateJavaScript(
+                        "document.getElementById('mf').dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}))")
+                    await flush(editor)
+                }
+            }
 
-        // The routed navigation delete (Scribe mode) takes the same two presses.
-        editor.setLatex(#"\int\limits_0^1"#, fontSize: CGFloat(24))
-        await flush(editor)
-        for _ in 0..<2 { editor.navigate("delete"); await flush(editor) }
-        XCTAssertEqual(editor.latex, "", "The routed Delete must clear the integral too")
+            // The exact bug: a '+' before an emptied integral stayed put and the operator was skipped.
+            editor.setLatex(#"x+\int\limits"#, fontSize: CGFloat(24))
+            await flush(editor)
+            await backspace(1)
+            XCTAssertEqual(editor.latex, "x+", "Backspace must take the emptied integral, not the '+'")
+
+            // A structure that never held anything goes the same way, from inside its own slot.
+            editor.setLatex(#"x+\int\limits_{}^{}"#, fontSize: CGFloat(24))
+            await flush(editor)
+            await backspace(1)
+            XCTAssertEqual(editor.latex, "x+", "An empty operator's slots must not shield the atom")
+
+            // The routed navigation delete (Scribe mode) reaches it too.
+            editor.setLatex(#"x+\sum\limits"#, fontSize: CGFloat(24))
+            await flush(editor)
+            editor.navigate("delete")
+            await flush(editor)
+            XCTAssertEqual(editor.latex, "x+", "The routed Delete must take the emptied summation")
+
+            // Walking a whole expression back never skips a filled operator in the middle: select,
+            // then delete, then the symbols in front of it.
+            editor.setLatex(#"x+\int\limits_0^1"#, fontSize: CGFloat(24))
+            await flush(editor)
+            await backspace(4)
+            XCTAssertEqual(editor.latex, "", "A finished integral must delete without being skipped: \(editor.latex)")
+
+            // A caret inside a limit still edits the limit rather than taking the operator.
+            editor.setLatex(#"x+\int\limits_0^1"#, fontSize: CGFloat(24))
+            await flush(editor)
+            _ = try await evaluate(editor, "document.getElementById('mf').position = 4")
+            await backspace(1)
+            XCTAssertEqual(editor.latex, #"x+\int\limits_{}^1"#, "A caret in a limit must edit the limit")
+
+            // The space key types a real space in manually edited math; the trackpad arrow only
+            // spaces at the end of the line and otherwise moves the caret.
+            editor.setLatex("xy", fontSize: CGFloat(24))
+            await flush(editor)
+            _ = try await evaluate(editor, "document.getElementById('mf').position = 1")
+            _ = try await evaluate(editor, "document.getElementById('mf').dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}))")
+            await flush(editor)
+            XCTAssertEqual(editor.latex, #"x\ y"#, "Space must insert a space while editing: \(editor.latex)")
+            editor.setLatex("xy", fontSize: CGFloat(24))
+            await flush(editor)
+            _ = try await evaluate(editor, "document.getElementById('mf').position = 1")
+            editor.insertMathSpace(fallbackAdvance: true) { _ in }
+            await flush(editor)
+            XCTAssertEqual(editor.latex, "xy", "The arrow must navigate, not space, with content to its right")
+
+            // A freshly spawned integral has its empty lower slot focused; Delete removes it whole.
+            editor.setLatex("", fontSize: CGFloat(24))
+            await flush(editor)
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "int")])
+            await flush(editor)
+            editor.navigate("delete")
+            await flush(editor)
+            XCTAssertEqual(editor.latex, "", "Delete right after spawning an integral must remove it: \(editor.latex)")
+        }
     }
 
     /// Deleting an integral used to walk into its limits one symbol at a time and then skip
     /// the atom itself: once the limits were empty the caret parked in front of the operator,
     /// where Backspace ate the symbol before it instead. An emptied operator has to go in one
     /// press, wherever it stands on the line.
-    func testAnEmptiedOperatorDeletesInsteadOfTheSymbolBeforeIt() async throws {
-        _ = NSApplication.shared
-        let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
-        editor.frame = NSRect(x: 0, y: 0, width: 480, height: 120)
-        let window = makeOffscreenWindow(for: editor)
-        window.orderFront(nil)
-        defer { window.close() }
-        for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
 
-        func backspace(_ count: Int) async {
-            for _ in 0..<count {
-                _ = try? await editor.webView.evaluateJavaScript(
-                    "document.getElementById('mf').dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}))")
-                await flush(editor)
-            }
-        }
-
-        // The exact bug: a '+' before an emptied integral stayed put and the operator was skipped.
-        editor.setLatex(#"x+\int\limits"#, fontSize: CGFloat(24))
-        await flush(editor)
-        await backspace(1)
-        XCTAssertEqual(editor.latex, "x+", "Backspace must take the emptied integral, not the '+'")
-
-        // A structure that never held anything goes the same way, from inside its own slot.
-        editor.setLatex(#"x+\int\limits_{}^{}"#, fontSize: CGFloat(24))
-        await flush(editor)
-        await backspace(1)
-        XCTAssertEqual(editor.latex, "x+", "An empty operator's slots must not shield the atom")
-
-        // The routed navigation delete (Scribe mode) reaches it too.
-        editor.setLatex(#"x+\sum\limits"#, fontSize: CGFloat(24))
-        await flush(editor)
-        editor.navigate("delete")
-        await flush(editor)
-        XCTAssertEqual(editor.latex, "x+", "The routed Delete must take the emptied summation")
-
-        // Walking a whole expression back never skips a filled operator in the middle: select,
-        // then delete, then the symbols in front of it.
-        editor.setLatex(#"x+\int\limits_0^1"#, fontSize: CGFloat(24))
-        await flush(editor)
-        await backspace(4)
-        XCTAssertEqual(editor.latex, "", "A finished integral must delete without being skipped: \(editor.latex)")
-
-        // A caret inside a limit still edits the limit rather than taking the operator.
-        editor.setLatex(#"x+\int\limits_0^1"#, fontSize: CGFloat(24))
-        await flush(editor)
-        _ = try await evaluate(editor, "document.getElementById('mf').position = 4")
-        await backspace(1)
-        XCTAssertEqual(editor.latex, #"x+\int\limits_{}^1"#, "A caret in a limit must edit the limit")
-
-        // The space key types a real space in manually edited math; the trackpad arrow only
-        // spaces at the end of the line and otherwise moves the caret.
-        editor.setLatex("xy", fontSize: CGFloat(24))
-        await flush(editor)
-        _ = try await evaluate(editor, "document.getElementById('mf').position = 1")
-        _ = try await evaluate(editor, "document.getElementById('mf').dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}))")
-        await flush(editor)
-        XCTAssertEqual(editor.latex, #"x\ y"#, "Space must insert a space while editing: \(editor.latex)")
-        editor.setLatex("xy", fontSize: CGFloat(24))
-        await flush(editor)
-        _ = try await evaluate(editor, "document.getElementById('mf').position = 1")
-        editor.insertMathSpace(fallbackAdvance: true) { _ in }
-        await flush(editor)
-        XCTAssertEqual(editor.latex, "xy", "The arrow must navigate, not space, with content to its right")
-
-        // A freshly spawned integral has its empty lower slot focused; Delete removes it whole.
-        editor.setLatex("", fontSize: CGFloat(24))
-        await flush(editor)
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "int")])
-        await flush(editor)
-        editor.navigate("delete")
-        await flush(editor)
-        XCTAssertEqual(editor.latex, "", "Delete right after spawning an integral must remove it: \(editor.latex)")
-    }
 
     /// The host swaps its static preview for the live field only once the field reports the
     /// source it applied — otherwise the swap showed the previously edited equation for a
     /// frame — and needs to know where the math sits inside the field's box to put it exactly
     /// where that preview drew it.
-    func testFieldReportsTheSourceItLaidOutAndWhereTheMathSits() async throws {
+    func test_mathLiveEditor_field_reportsTheSourceItLaidOutAndWhereTheMathSits() async throws {
         _ = NSApplication.shared
         let (editor, window) = try await mountedEditor()
         defer { window.close() }
@@ -639,7 +645,7 @@ import XCTest
     /// focused slot and can leave a selection box standing after a re-render, and painting those
     /// with the selection color drew the glyph inside white on white — the top half of a lone
     /// integral. Only `.ml-selecting` gets the accent.
-    func testOnlyARealSelectionGetsTheAccentHighlight() async throws {
+    func test_mathLiveEditor_onlyARealSelection_getsTheAccentHighlight() async throws {
         _ = NSApplication.shared
         let (editor, window) = try await mountedEditor()
         defer { window.close() }
@@ -696,7 +702,7 @@ import XCTest
         await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
     }
 
-    func testAbsoluteValueBarPairsWithItsCloser() async throws {
+    func test_mathLiveEditor_absoluteValueBar_pairsWithItsCloser() async throws {
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
@@ -758,78 +764,80 @@ import XCTest
         XCTAssertEqual(editor.latex, "|", "Auto-close off must leave the lone bar: \(editor.latex)")
     }
 
-    func testLimitConditionWrittenBeforeTheStructureFoldsIntoIt() async throws {
-        _ = NSApplication.shared
-        let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
-        editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = makeOffscreenWindow(for: editor)
-        window.orderFront(nil)
-        defer { window.close() }
-        for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
+    func test_mathField_limitCondition_fillsStructureSlots() async throws {
+        do {
+            _ = NSApplication.shared
+            let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
+            editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
+            let window = makeOffscreenWindow(for: editor)
+            window.orderFront(nil)
+            defer { window.close() }
+            for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
 
-        // A fast writer's condition ink reaches the editor before the operator
-        // replacement lands; it must fold into the limit instead of dangling after it.
-        let run = [UUID(), UUID(), UUID()]
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: run[0], latex: "l"),
-                                 MathLiveHandwritingEdit(id: run[1], latex: "i"),
-                                 MathLiveHandwritingEdit(id: run[2], latex: "m")])
-        await flush(editor)
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "x", role: .subscript)])
-        await flush(editor)
-        XCTAssertEqual(editor.latex, #"lim_{x}"#, "The condition must sit below the run: \(editor.latex)")
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: run[0], latex: "", replaces: run, structure: "lim")])
-        await flush(editor)
-        XCTAssertEqual(editor.latex, #"\lim_{x\to\placeholder{}}"#,
-                       "The written condition must become the limit's variable: \(editor.latex)")
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "0", role: .inherit)])
-        await flush(editor)
-        XCTAssertEqual(editor.latex, #"\lim_{x\to0}"#, "The value must land past the template's arrow: \(editor.latex)")
-
-        // A whole condition already written below the run fills both slots.
-        editor.setLatex("", fontSize: CGFloat(24))
-        await flush(editor)
-        let run2 = [UUID(), UUID(), UUID()]
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: run2[0], latex: "l"),
-                                 MathLiveHandwritingEdit(id: run2[1], latex: "i"),
-                                 MathLiveHandwritingEdit(id: run2[2], latex: "m")])
-        await flush(editor)
-        for symbol in ["n", "\\to", "\\infty"] {
-            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: symbol, role: .subscript)])
-        }
-        await flush(editor)
-        XCTAssertEqual(editor.latex, #"lim_{n\to\infty}"#, "The whole condition must sit below the run: \(editor.latex)")
-        editor.applyHandwriting([MathLiveHandwritingEdit(id: run2[0], latex: "", replaces: run2, structure: "lim")])
-        await flush(editor)
-        XCTAssertEqual(editor.latex, #"\lim_{n\to\infty}"#,
-                       "A complete written condition must fill both limit slots: \(editor.latex)")
-    }
-
-    func testLimitValueWithoutAnArrowFillsItsSlot() async throws {
-        _ = NSApplication.shared
-        let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
-        editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
-        let window = makeOffscreenWindow(for: editor)
-        window.orderFront(nil)
-        defer { window.close() }
-        for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
-
-        for role in [MathScript.Role.subscript, MathScript.Role.inherit] {
-            editor.setLatex("", fontSize: CGFloat(24))
-            await flush(editor)
-            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "lim")])
+            // A fast writer's condition ink reaches the editor before the operator
+            // replacement lands; it must fold into the limit instead of dangling after it.
+            let run = [UUID(), UUID(), UUID()]
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: run[0], latex: "l"),
+                                     MathLiveHandwritingEdit(id: run[1], latex: "i"),
+                                     MathLiveHandwritingEdit(id: run[2], latex: "m")])
             await flush(editor)
             editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "x", role: .subscript)])
             await flush(editor)
-            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "0", role: role)])
+            XCTAssertEqual(editor.latex, #"lim_{x}"#, "The condition must sit below the run: \(editor.latex)")
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: run[0], latex: "", replaces: run, structure: "lim")])
             await flush(editor)
-            XCTAssertEqual(editor.latex, #"\lim_{x\to0}"#,
-                           "A value written without an arrow must fill the slot past it: \(editor.latex)")
+            XCTAssertEqual(editor.latex, #"\lim_{x\to\placeholder{}}"#,
+                           "The written condition must become the limit's variable: \(editor.latex)")
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "0", role: .inherit)])
+            await flush(editor)
+            XCTAssertEqual(editor.latex, #"\lim_{x\to0}"#, "The value must land past the template's arrow: \(editor.latex)")
+
+            // A whole condition already written below the run fills both slots.
+            editor.setLatex("", fontSize: CGFloat(24))
+            await flush(editor)
+            let run2 = [UUID(), UUID(), UUID()]
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: run2[0], latex: "l"),
+                                     MathLiveHandwritingEdit(id: run2[1], latex: "i"),
+                                     MathLiveHandwritingEdit(id: run2[2], latex: "m")])
+            await flush(editor)
+            for symbol in ["n", "\\to", "\\infty"] {
+                editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: symbol, role: .subscript)])
+            }
+            await flush(editor)
+            XCTAssertEqual(editor.latex, #"lim_{n\to\infty}"#, "The whole condition must sit below the run: \(editor.latex)")
+            editor.applyHandwriting([MathLiveHandwritingEdit(id: run2[0], latex: "", replaces: run2, structure: "lim")])
+            await flush(editor)
+            XCTAssertEqual(editor.latex, #"\lim_{n\to\infty}"#,
+                           "A complete written condition must fill both limit slots: \(editor.latex)")
+        }
+        do {
+            _ = NSApplication.shared
+            let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
+            editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
+            let window = makeOffscreenWindow(for: editor)
+            window.orderFront(nil)
+            defer { window.close() }
+            for _ in 0..<200 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(editor.isReady, "Bundled MathLive should mount from local resources")
+
+            for role in [MathScript.Role.subscript, MathScript.Role.inherit] {
+                editor.setLatex("", fontSize: CGFloat(24))
+                await flush(editor)
+                editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "", structure: "lim")])
+                await flush(editor)
+                editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "x", role: .subscript)])
+                await flush(editor)
+                editor.applyHandwriting([MathLiveHandwritingEdit(id: UUID(), latex: "0", role: role)])
+                await flush(editor)
+                XCTAssertEqual(editor.latex, #"\lim_{x\to0}"#,
+                               "A value written without an arrow must fill the slot past it: \(editor.latex)")
+            }
         }
     }
 
-    func testRightArrowActionCreatesASpaceAndNavigatesInsideStructures() async throws {
+
+    func test_mathLiveEditor_rightArrowAction_createsASpaceAndNavigatesInsideStructures() async throws {
         _ = NSApplication.shared
         let editor = MathLiveEditorView(latex: "", fontSize: CGFloat(24))
         editor.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
@@ -905,7 +913,7 @@ import XCTest
     /// and sets it before the first layout, and until then the field has no width to shrink
     /// into. Fitting to the provisional frame scaled the whole expression down and snapped
     /// it back the moment the real width arrived.
-    func testFieldIsNeverScaledDownBeforeTheHostSetsTheAvailableWidth() async throws {
+    func test_mathLiveEditor_field_isNeverScaledDownBeforeTheHostSetsTheAvailableWidth() async throws {
         _ = NSApplication.shared
         let (editor, window) = try await mountedEditor()
         defer { window.close() }
@@ -929,7 +937,7 @@ import XCTest
 
     /// A click in the whitespace between two symbols used to leave the caret where it was,
     /// so placing the caret seemed to work only directly on a glyph.
-    func testClickAnywhereInTheFieldPlacesTheCaret() async throws {
+    func test_mathLiveEditor_clickAnywhereInTheField_placesTheCaret() async throws {
         _ = NSApplication.shared
         let (editor, window) = try await mountedEditor()
         defer { window.close() }
@@ -966,7 +974,7 @@ import XCTest
         return (editor, window)
     }
 
-    func testSelectedEquationShowsSelectionHighlight() async throws {
+    func test_mathLiveEditor_selectedEquation_showsSelectionHighlight() async throws {
         _ = NSApplication.shared
         let preview = try await render(#"\frac{a}{b}"#, size: 24)
         let text = NSMutableAttributedString(string: "Hi ", attributes: TextFormatting.defaultAttributes)
@@ -998,7 +1006,7 @@ import XCTest
         XCTAssertGreaterThan(change, 0.05, "Selecting an equation must visibly highlight it: \(before) -> \(after)")
     }
 
-    func testEquationPreviewKeepsATransparentBackground() async throws {
+    func test_mathLiveEditor_equationPreview_keepsATransparentBackground() async throws {
         let preview = try await render(#"\frac{a}{b}"#, size: 24)
         let provider = try XCTUnwrap(CGDataProvider(data: preview.pdfData as CFData))
         let document = try XCTUnwrap(CGPDFDocument(provider))
@@ -1037,3 +1045,318 @@ import XCTest
         try? preview.pdfData.write(to: URL(fileURLWithPath: "/tmp/mathlive-\(name).pdf"))
     }
 }
+
+#if DEBUG
+import AppKit
+import XCTest
+@testable import CanvasKit
+
+final class MathLiveCommitTests: XCTestCase {
+    private struct Fixture {
+        let view: CanvasView
+        let model: CanvasModel
+    }
+
+    private final class EventObserver: PenEventSink {
+        weak var source: TabletInputSource?
+        var next: PenEventSink?
+        var drawingAtBegan: [Bool] = []
+
+        func handle(_ event: PenEvent) {
+            if event.phase == .began { drawingAtBegan.append(source?.isDrawing ?? false) }
+            next?.handle(event)
+        }
+    }
+
+    private func fixture(math: Bool = true) throws -> Fixture {
+        let settings = CanvasSettings()
+        settings.handwritingToText = false
+        settings.inputMode = .write
+        let model = CanvasModel()
+        model.undoManager.groupsByEvent = false
+        let view = CanvasView(model: model, settings: settings)
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
+        view.writingRightLimit = 700
+        view.mathTidyEnabledForTesting = math
+        view.mathFunctionRecognizer = nil
+        view.mathLineDecoderForTesting = MathLineDecoder(
+            languageModel: try XCTUnwrap(MathLanguageModel.bundled), lambda: 0, tauSub: 0.8, tauRev: 0.9)
+        return Fixture(view: view, model: model)
+    }
+
+    private func stroke(_ path: [(CGFloat, CGFloat)], t: TimeInterval = 0) -> Stroke {
+        Stroke(points: path.enumerated().map {
+            StrokePoint(x: $0.element.0, y: $0.element.1, t: t + Double($0.offset) * 0.01)
+        }, color: RGBA(r: 0.2, g: 0.4, b: 0.8, a: 1), width: 2)
+    }
+
+    private func line(_ x: CGFloat, _ y: CGFloat, _ dx: CGFloat, _ dy: CGFloat) -> Stroke {
+        stroke([(x, y), (x + dx, y + dy)])
+    }
+
+    private func classifier(labels: [String], rasters: [[UInt8]]? = nil) throws -> MathGlyphClassifier {
+        let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
+        let classes = try labels.map { label in
+            try XCTUnwrap(vocabulary.classes.first { $0.labels.contains(label) }, "No class for \(label)")
+        }
+        let expected = rasters ?? []
+        return MathGlyphClassifier(testClasses: classes, temperature: 1,
+                                   decoderConfiguration: .init(lambda: 0, tauSub: 0.8, tauRev: 0.9,
+                                                               disabledLabels: [])) { pixels, _, _ in
+            guard let index = expected.firstIndex(of: pixels) else { return Array(repeating: 0, count: classes.count) }
+            return classes.indices.map { $0 == index ? 40 : -40 }
+        }
+    }
+
+    private func write(_ stroke: Stroke, in view: CanvasView) {
+        let point = stroke.points[0]
+        view.writingStrokeBegan(at: CGPoint(x: point.x, y: point.y))
+        view.writingStrokeFinished(stroke)
+    }
+
+    private func commitIdle(_ view: CanvasView) { view.commitPendingLetter(follow: false) }
+
+    func test_mathGlyphCommit_spatialStrokes_respectsBoundaries() throws {
+        do {
+            for (text, shapes) in [
+                ("2x", [stroke([(110, 106), (120, 106), (112, 116)]), line(140, 106, 10, 10)]),
+                ("15", [line(110, 106, 2, 12), line(140, 106, 8, 12)]),
+                ("12", [line(110, 106, 2, 12), line(140, 106, 10, 12)]),
+            ] {
+                let fixture = try fixture()
+                let labels = Array(text).map(String.init)
+                fixture.view.mathGlyphClassifier = try classifier(labels: labels,
+                                                                    rasters: shapes.map { GlyphRaster.rasterize([$0]) })
+                for shape in shapes { write(shape, in: fixture.view) }
+                commitIdle(fixture.view)
+                XCTAssertEqual(fixture.view.writtenLetters.map(\.displayed), labels, text)
+                XCTAssertEqual(fixture.view.writtenLetters.map { $0.originalStrokes.count }, [1, 1], text)
+            }
+        }
+        do {
+            let symbols: [(String, [[Stroke]])] = [
+                ("+", [[line(110, 111, 14, 0), line(117, 104, 0, 14)]]),
+                ("x", [[line(110, 104, 14, 14), line(110, 118, 14, -14)]]),
+                ("=", [[line(110, 107, 14, 0), line(110, 113, 14, 0)]]),
+                ("≥", [[line(110, 104, 12, 7), line(122, 111, -12, 7), line(110, 120, 14, 0)]]),
+                ("4", [[line(110, 104, 0, 14), line(110, 111, 14, 0)]]),
+                ("4", [[line(110, 104, 14, 14), line(110, 111, 14, 0), line(122, 118, 0, -14)]]),
+                ("π", [[line(110, 104, 0, 14), line(110, 109, 14, 0), line(124, 109, -1, 9)]]),
+                ("÷", [[line(110, 111, 14, 0), line(117, 104, 0, 0), line(117, 118, 0, 0)]])
+            ]
+
+            for (label, groups) in symbols {
+                let fixture = try fixture()
+                let strokes = groups[0]
+                fixture.view.mathGlyphClassifier = try classifier(labels: [label],
+                                                                    rasters: [GlyphRaster.rasterize(strokes)])
+                for stroke in strokes { write(stroke, in: fixture.view) }
+                commitIdle(fixture.view)
+                XCTAssertEqual(fixture.view.writtenLetters.count, 1, label)
+                XCTAssertEqual(fixture.view.writtenLetters.first?.displayed, label, label)
+                XCTAssertEqual(fixture.view.writtenLetters.first?.originalStrokes.count, strokes.count, label)
+            }
+        }
+    }
+
+    func test_mathLiveCommit_unsureSymbol_commitsBestGuessAndDisabledLabelsStillCommit() throws {
+        let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
+        let mark = line(110, 104, 8, 14)
+        for (top, other, topProbability, disabled, expected) in [
+            ("4", "+", 0.6, [String](), "4"),
+            ("y", "+", 0.9, ["y"], "y"),
+        ] as [(String, String, Double, [String], String?)] {
+            let fixture = try fixture()
+            fixture.view.mathLineDecoderForTesting = MathLineDecoder(
+                languageModel: try XCTUnwrap(MathLanguageModel.bundled), lambda: 0, tauSub: 0.98, tauRev: 0.99,
+                disabledLabels: Set(disabled))
+            let classes = try [top, other].map { label in
+                try XCTUnwrap(vocabulary.classes.first { $0.labels.contains(label) })
+            }
+            let raster = GlyphRaster.rasterize([mark])
+            fixture.view.mathGlyphClassifier = MathGlyphClassifier(
+                testClasses: classes, temperature: 1,
+                decoderConfiguration: .init(lambda: 0, tauSub: 0.98, tauRev: 0.99, disabledLabels: Set(disabled))) { pixels, _, _ in
+                pixels == raster ? [log(topProbability), log(1 - topProbability)] : nil
+            }
+            write(mark, in: fixture.view)
+            commitIdle(fixture.view)
+            XCTAssertEqual(fixture.view.writtenLetters.first?.displayed, expected, top)
+        }
+    }
+
+    func test_mathLiveCommit_f5TailedQAndCursiveL_commitTheirOwnLabelsBeforeResourceSwap() throws {
+        let cases: [(String, String, Stroke)] = [
+            ("q", "glyph_u0071", stroke([(116, 110), (111, 105), (107, 110), (111, 115),
+                                        (116, 110), (115, 121), (120, 118)])),
+            ("l", "glyph_u006C", stroke([(110, 116), (117, 104), (113, 102), (111, 110),
+                                        (112, 116), (120, 116)])),
+        ]
+        for (label, classID, mark) in cases {
+            let fixture = try fixture()
+            fixture.view.mathLineDecoderForTesting = MathLineDecoder(
+                languageModel: try XCTUnwrap(MathLanguageModel.bundled), lambda: 0.4,
+                tauSub: 0.98, tauRev: 0.99, disabledLabels: [label])
+            let glyphClass = MathVocabulary.GlyphClass(id: classID, labels: [label])
+            fixture.view.mathGlyphClassifier = MathGlyphClassifier(
+                testClasses: [glyphClass], temperature: 1,
+                decoderConfiguration: .init(lambda: 0.4, tauSub: 0.98, tauRev: 0.99,
+                                            disabledLabels: [label])) { _, _, _ in [4] }
+            write(mark, in: fixture.view)
+            commitIdle(fixture.view)
+            XCTAssertEqual(fixture.view.writtenLetters.first?.displayed, label)
+            XCTAssertEqual(fixture.view.writtenLetters.first?.originalStrokes, [mark])
+        }
+    }
+
+
+    func test_mathLiveCommit_delayedDotReopensCommitted_iWithinOneReplacementUndo() throws {
+        let fixture = try fixture()
+        let stem = line(115, 108, 0, 11)
+        var dot = line(115, 103, 0, 0)
+        fixture.view.mathGlyphClassifier = try classifier(labels: ["i"],
+                                                            rasters: [GlyphRaster.rasterize([stem]),
+                                                                      GlyphRaster.rasterize([stem, dot])])
+        write(stem, in: fixture.view)
+        commitIdle(fixture.view)
+        let original = try XCTUnwrap(fixture.view.writtenLetters.first)
+        let originalInk = fixture.model.strokes
+
+        dot = line(original.extent.midX, original.extent.minY - 2, 0, 0)
+        fixture.view.mathGlyphClassifier = try classifier(labels: ["i"],
+                                                            rasters: [GlyphRaster.rasterize([stem, dot])])
+        write(dot, in: fixture.view)
+        commitIdle(fixture.view)
+        XCTAssertEqual(fixture.view.writtenLetters.count, 1)
+        XCTAssertEqual(fixture.view.writtenLetters.first?.id, original.id)
+        XCTAssertEqual(fixture.view.writtenLetters.first?.originalStrokes.count, 2)
+        XCTAssertTrue(fixture.model.strokes.isEmpty)
+
+        fixture.model.undoManager.undo()
+        XCTAssertEqual(fixture.view.writtenLetters.count, 1)
+        XCTAssertEqual(fixture.view.writtenLetters.first?.id, original.id)
+        XCTAssertEqual(fixture.view.writtenLetters.first?.originalStrokes, original.originalStrokes)
+        XCTAssertEqual(fixture.model.strokes, originalInk)
+    }
+
+    func test_mathGlyphCommit_unsplittableWideBlob_preservesInk() throws {
+        do {
+            let fixture = try fixture()
+            let blob = [line(110, 110, 16, 1), line(124, 111, 16, -1), line(138, 110, 16, 1)]
+            fixture.view.mathGlyphClassifier = try classifier(labels: ["x"], rasters: [GlyphRaster.rasterize(blob)])
+            for stroke in blob { write(stroke, in: fixture.view) }
+            commitIdle(fixture.view)
+            XCTAssertTrue(fixture.model.strokes.isEmpty)
+            XCTAssertEqual(fixture.view.unresolvedMathStrokes.map(\.id).sorted { $0.uuidString < $1.uuidString },
+                           blob.map(\.id).sorted { $0.uuidString < $1.uuidString })
+        }
+        do {
+            let fixture = try fixture()
+            let blob = [line(110, 110, 16, 1), line(124, 111, 16, -1), line(138, 110, 16, 1)]
+            let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
+            let alternatives = try ["x", "·"].map { label in
+                try XCTUnwrap(vocabulary.classes.first { $0.labels.contains(label) })
+            }
+            fixture.view.mathGlyphClassifier = MathGlyphClassifier(
+                testClasses: alternatives, temperature: 1,
+                decoderConfiguration: .init(lambda: 0.6, tauSub: 0.8, tauRev: 0.9, disabledLabels: [])) {
+                    _, _, _ in [0, 0]
+                }
+            let ratio = pow(0.95 / 0.05, 1 / 0.6)
+            let plusAfterX = ratio / (1 + ratio)
+            let plusAfterDot = 1 / (1 + ratio)
+            let vocab = ["<s>", "<unk>", "x", "·", "+"]
+            let base = 1 / Double(vocab.count)
+            var ngrams = Dictionary(uniqueKeysWithValues: vocab.map { (mathLMKey([], $0), [log10(base), 0]) })
+            for (context, probabilities) in [
+                (["<s>", "<s>"], ["x": 0.5, "·": 0.5]),
+                (["<s>", "x"], ["+": plusAfterX]),
+                (["<s>", "·"], ["+": plusAfterDot]),
+            ] {
+                for (label, probability) in probabilities {
+                    ngrams[mathLMKey(context, label)] = [log10(probability), 0]
+                }
+            }
+            fixture.view.mathLineDecoderForTesting = MathLineDecoder(
+                languageModel: MathLanguageModel(vocab: vocab, ngrams: ngrams), lambda: 0.6,
+                tauSub: 0.8, tauRev: 0.9)
+            for stroke in blob { write(stroke, in: fixture.view) }
+            commitIdle(fixture.view)
+            let retained = fixture.view.unresolvedMathStrokes
+            XCTAssertEqual(retained.count, blob.count)
+
+            fixture.view.mathGlyphClassifier = try classifier(labels: ["+"], rasters: [GlyphRaster.rasterize([line(180, 110, 12, 0)])])
+            write(line(180, 110, 12, 0), in: fixture.view)
+            commitIdle(fixture.view)
+
+            XCTAssertEqual(fixture.view.unresolvedMathStrokes, retained)
+            XCTAssertTrue(fixture.model.strokes.isEmpty)
+        }
+    }
+
+
+    func test_mathLiveCommit_tabletStrokesCommitAtNextBegan_andKeepMappingStableMidStroke() throws {
+        let fixture = try fixture()
+        fixture.view.mathGlyphClassifier = try classifier(labels: ["2"], rasters: [GlyphRaster.rasterize([line(0, 0, 10, 10)])])
+        let source = fixture.view.tabletSource
+        source.mapping = TabletMapping(visibleWorldRect: CGRect(x: 0, y: 0, width: 800, height: 600), inset: 0,
+                                      deviceSize: CGSize(width: 1600, height: 1000))
+        let fixedMapping = source.mapping
+        let observer = EventObserver()
+        observer.source = source
+        observer.next = source.sink
+        source.sink = observer
+
+        func touch(_ x: CGFloat, _ y: CGFloat) -> TouchSample {
+            TouchSample(id: "finger", normalized: CGPoint(x: x, y: y),
+                        deviceSize: CGSize(width: 1600, height: 1000))
+        }
+        func draw(_ startX: CGFloat, _ startY: CGFloat, time: TimeInterval) {
+            source.touchesChanged([touch(startX, startY)], timestamp: time)
+            source.touchesChanged([touch(startX + 0.02, startY - 0.02)], timestamp: time + 0.05)
+            source.touchesChanged([], timestamp: time + 0.1)
+        }
+
+        source.penChanged(.down, timestamp: 0)
+        draw(0.2, 0.7, time: 0.01)
+        XCTAssertEqual(fixture.view.writtenLetters.count, 0)
+        XCTAssertEqual(fixture.view.pendingLetter.count, 1)
+        XCTAssertEqual(source.mapping, fixedMapping)
+
+        source.touchesChanged([touch(0.26, 0.7)], timestamp: 0.2)
+        XCTAssertTrue(source.isDrawing)
+        XCTAssertEqual(fixture.view.writtenLetters.count, 1, "The first pending symbol commits from the next .began callback")
+        XCTAssertEqual(observer.drawingAtBegan, [true, true])
+        XCTAssertEqual(source.mapping, fixedMapping, "The mapping remains fixed while the next stroke is live")
+        source.touchesChanged([touch(0.28, 0.68)], timestamp: 0.25)
+        XCTAssertEqual(source.mapping, fixedMapping)
+        source.touchesChanged([], timestamp: 0.3)
+        source.penChanged(.up, timestamp: 0.31)
+        commitIdle(fixture.view)
+
+        XCTAssertEqual(fixture.view.writtenLetters.count, 2)
+        XCTAssertGreaterThan(fixture.view.writingCell?.cursorX ?? 0, 100)
+    }
+
+    func test_mathLiveCommit_textModeOnly_commitsAfterIdle() throws {
+        let fixture = try fixture(math: false)
+        fixture.view.useScribeMathForTesting()
+        fixture.view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
+        fixture.view.writingRightLimit = 700
+        let first = line(110, 106, 6, 10)
+        let second = line(145, 106, 6, 10)
+        write(first, in: fixture.view)
+        write(second, in: fixture.view)
+        XCTAssertEqual(fixture.view.pendingLetter.count, 2)
+        XCTAssertTrue(fixture.view.writtenLetters.isEmpty)
+        commitIdle(fixture.view)
+        XCTAssertTrue(fixture.view.pendingLetter.isEmpty)
+        XCTAssertTrue(fixture.model.strokes.isEmpty)
+    }
+}
+
+private func mathLMKey(_ context: [String], _ label: String) -> String {
+    context.joined(separator: "\u{001f}") + "\u{001e}" + label
+}
+#endif

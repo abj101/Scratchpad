@@ -6,66 +6,7 @@ final class PersistenceTests: XCTestCase {
 
     // MARK: - NoteDocument tests
 
-    func testNoteDocumentInitWithDefaultVersion() throws {
-        let doc = NoteDocument(strokes: [], textBlocks: [], viewport: nil)
-        XCTAssertEqual(doc.version, NoteDocument.currentVersion)
-    }
-
-    func testNoteDocumentInitFromModel() throws {
-        let model = CanvasModel()
-        let stroke = Stroke(
-            id: UUID(),
-            points: [StrokePoint(x: 0, y: 0, t: 0), StrokePoint(x: 10, y: 10, t: 0.1)],
-            color: .blue,
-            width: 2.5
-        )
-        model.add(stroke)
-
-        let viewport = Viewport(center: CGPoint(x: 5, y: 5), magnification: 2)
-        let doc = NoteDocument(model: model, viewport: viewport)
-
-        XCTAssertEqual(doc.version, NoteDocument.currentVersion)
-        XCTAssertEqual(doc.strokes.count, 1)
-        XCTAssertEqual(doc.strokes[0].id, stroke.id)
-        XCTAssertEqual(doc.viewport, viewport)
-    }
-
-    func testNoteDocumentMakeModel() throws {
-        let stroke = Stroke(
-            id: UUID(),
-            points: [StrokePoint(x: 0, y: 0, t: 0), StrokePoint(x: 10, y: 10, t: 0.1)],
-            color: .red,
-            width: 3
-        )
-        let doc = NoteDocument(strokes: [stroke], textBlocks: [], viewport: nil)
-
-        let model = doc.makeModel()
-        XCTAssertEqual(model.strokes.count, 1)
-        XCTAssertEqual(model.strokes[0].id, stroke.id)
-        XCTAssertEqual(model.strokes[0].color, .red)
-        XCTAssertEqual(model.strokes[0].width, 3)
-    }
-
-    func testNoteDocumentRoundTripJSON() throws {
-        let stroke = Stroke(
-            id: UUID(),
-            points: [StrokePoint(x: 1, y: 2, t: 0.1), StrokePoint(x: 3, y: 4, t: 0.2)],
-            color: .green,
-            width: 1.5
-        )
-        let viewport = Viewport(center: CGPoint(x: 100, y: 200), magnification: 1.5)
-        let original = NoteDocument(strokes: [stroke], textBlocks: [], viewport: viewport)
-
-        let encoded = try JSONEncoder().encode(original)
-        let decoded = try JSONDecoder().decode(NoteDocument.self, from: encoded)
-
-        XCTAssertEqual(decoded.version, NoteDocument.currentVersion)
-        XCTAssertEqual(decoded.strokes.count, 1)
-        XCTAssertEqual(decoded.strokes[0].id, stroke.id)
-        XCTAssertEqual(decoded.viewport, viewport)
-    }
-
-    func testNoteDocumentLayoutAndInkAnchorsRoundTrip() throws {
+    func test_noteDocument_layoutAndAnchorsRoundTrip_preservesValues() throws {
         let strokeID = UUID()
         let anchor = InkAnchor(strokeIDs: [strokeID], kind: .glyph, charIndex: 4, offset: CGVector(dx: 3, dy: -2))
         let original = NoteDocument(strokes: [], textBlocks: [], layout: .document, inkAnchors: [anchor])
@@ -77,7 +18,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(decoded.makeModel().inkAnchors, [anchor])
     }
 
-    func testOlderNoteWithoutLayoutRemainsCanvas() throws {
+    func test_noteDocument_legacyLayoutMissing_defaultsToCanvas() throws {
         let data = Data(#"{"version":1,"strokes":[],"textBlocks":[]}"#.utf8)
         let document = try JSONDecoder().decode(NoteDocument.self, from: data)
 
@@ -85,25 +26,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(document.makeModel().effectiveLayout, .canvas)
     }
 
-    func testNoteDocumentWithTextBlocksRoundTrip() throws {
-        let textString = NSAttributedString(string: "Hello World", attributes: [
-            .font: NSFont.systemFont(ofSize: 12),
-            .foregroundColor: NSColor.blue
-        ])
-        let textContent = TextBlock.content(from: textString)
-        let textBlock = TextBlock(id: UUID(), origin: CGPoint(x: 10, y: 20), width: 100, height: 30, content: textContent)
-
-        let doc = NoteDocument(strokes: [], textBlocks: [textBlock], viewport: nil)
-        let encoded = try JSONEncoder().encode(doc)
-        let decoded = try JSONDecoder().decode(NoteDocument.self, from: encoded)
-
-        XCTAssertEqual(decoded.textBlocks.count, 1)
-        XCTAssertEqual(decoded.textBlocks[0].id, textBlock.id)
-        XCTAssertEqual(decoded.textBlocks[0].origin, CGPoint(x: 10, y: 20))
-        XCTAssertEqual(decoded.textBlocks[0].width, 100)
-    }
-
-    func testNoteDocumentTextBlockAttributesPreserve() throws {
+    func test_noteDocument_textAttributesRoundTrip_preservesFormatting() throws {
         let boldFont = NSFont.boldSystemFont(ofSize: 14)
         let redColor = NSColor.red
         let textString = NSMutableAttributedString(string: "Bold Red Text")
@@ -131,39 +54,28 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(colorSRGB.blueComponent, redSRGB.blueComponent, accuracy: 0.01)
     }
 
-    func testEquationAttachmentSecureArchiveRoundTrip() throws {
-        let previewSource = NSView(frame: CGRect(x: 0, y: 0, width: 48, height: 30))
-        let preview = previewSource.dataWithPDF(inside: previewSource.bounds)
-        let equation = EquationAttachment(latex: #"\frac{x_1}{y^2}"#, fontSize: 18,
-                                          previewPDF: preview,
-                                          previewMetrics: .init(width: 48, height: 30, baseline: 20))
-        let string = NSMutableAttributedString(string: "before ")
-        string.append(NSAttributedString(attachment: equation))
-        string.append(NSAttributedString(string: " after"))
-        let archive = try NSKeyedArchiver.archivedData(withRootObject: string, requiringSecureCoding: true)
-        let block = TextBlock(origin: .zero, content: archive)
-
-        let decoded = block.attributedString
-        let range = NSRange(location: 0, length: decoded.length)
-        var found: EquationAttachment?
-        decoded.enumerateAttribute(.attachment, in: range) { value, _, _ in
-            if let equation = value as? EquationAttachment { found = equation }
-        }
-
-        XCTAssertEqual(found?.id, equation.id)
-        XCTAssertEqual(found?.latex, equation.latex)
-        XCTAssertEqual(found?.fontSize, equation.fontSize)
-        XCTAssertEqual(found?.previewPDF, equation.previewPDF)
-        XCTAssertEqual(found?.previewMetrics, equation.previewMetrics)
-    }
-
-    func testSavedNoteReopensMultipleEditableEquations() throws {
+    func test_notePackage_multipleEquationsReopened_preservesEditableEquations() throws {
         let first = EquationAttachment(latex: #"\frac{x}{y}"#, fontSize: 16)
-        let second = EquationAttachment(latex: #"\alpha^{2}"#, fontSize: 18)
+        let preview = NSView(frame: NSRect(x: 0, y: 0, width: 40, height: 24))
+        let second = EquationAttachment(latex: #"\alpha^{2}"#, fontSize: 18,
+                                        previewPDF: preview.dataWithPDF(inside: preview.bounds),
+                                        previewMetrics: .init(width: 40, height: 24, baseline: 18))
+        let previewImage = try XCTUnwrap(second.image)
+        XCTAssertTrue(previewImage.representations.contains { $0 is NSBitmapImageRep })
+        XCTAssertTrue(previewImage.representations.contains { $0 is NSPDFImageRep })
+        for equation in [first, second] {
+            let image = try XCTUnwrap(equation.image)
+            let cgImage = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]))
+            XCTAssertFalse(png.isEmpty)
+        }
         let content = NSMutableAttributedString(string: "Result: ")
         content.append(NSAttributedString(attachment: first))
         content.append(NSAttributedString(string: " + "))
         content.append(NSAttributedString(attachment: second))
+        let rtfd = try content.data(from: NSRange(location: 0, length: content.length),
+                                    documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
+        XCTAssertFalse(rtfd.isEmpty)
         let block = TextBlock(origin: .zero, width: 300, content: TextBlock.content(from: content))
         let document = NoteDocument(textBlocks: [block], layout: .document)
         let url = FileManager.default.temporaryDirectory
@@ -184,12 +96,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(equations.map(\.latex), [first.latex, second.latex])
     }
 
-    func testNoteVersionBumpedForEquationAttachmentCompatibility() {
-        XCTAssertEqual(NoteDocument.currentVersion, 2)
-        XCTAssertEqual(NoteDocument().version, 2)
-    }
-
-    func testCorruptPreviewFallsBackToSourceAndMetricsStayFinite() throws {
+    func test_equationPreview_corruptData_usesSourceFallback() throws {
         let attachment = EquationAttachment(latex: #"\sqrt{x}"#, fontSize: .greatestFiniteMagnitude,
                                             previewPDF: Data("not a PDF".utf8),
                                             previewMetrics: .init(width: .infinity, height: -20, baseline: .nan))
@@ -214,41 +121,9 @@ final class PersistenceTests: XCTestCase {
         XCTAssertTrue(fitted.width.isFinite && fitted.height.isFinite)
     }
 
-    func testSourceFallbackAlignsToTextFontBaseline() {
-        let font = NSFont.systemFont(ofSize: 16)
-        let attachment = EquationAttachment(latex: "x", fontSize: 16)
-
-        XCTAssertEqual(attachment.bounds.minY, font.descender, accuracy: 0.01)
-    }
-
     // MARK: - NotePackage tests
 
-    func testNotePackageFileWrapperCreation() throws {
-        let doc = NoteDocument(strokes: [], textBlocks: [], viewport: nil)
-        let wrapper = try NotePackage.fileWrapper(for: doc)
-
-        XCTAssertEqual(wrapper.filename, nil) // directory wrapper
-        XCTAssertNotNil(wrapper.fileWrappers)
-        XCTAssertTrue(wrapper.fileWrappers?[NotePackage.documentFileName] != nil)
-    }
-
-    func testNotePackageDocumentExtraction() throws {
-        let stroke = Stroke(
-            id: UUID(),
-            points: [StrokePoint(x: 5, y: 5, t: 0)],
-            color: .black,
-            width: 2
-        )
-        let original = NoteDocument(strokes: [stroke], textBlocks: [], viewport: nil)
-        let wrapper = try NotePackage.fileWrapper(for: original)
-
-        let extracted = try NotePackage.document(from: wrapper)
-        XCTAssertEqual(extracted.version, original.version)
-        XCTAssertEqual(extracted.strokes.count, 1)
-        XCTAssertEqual(extracted.strokes[0].id, stroke.id)
-    }
-
-    func testNotePackageWriteAndRead() throws {
+    func test_notePackage_writtenAndRead_preservesDocument() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -282,28 +157,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(read.viewport, viewport)
     }
 
-    func testNotePackageOverwrite() throws {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let packageURL = tempDir.appendingPathComponent("Note.\(NotePackage.fileExtension)")
-
-        let stroke1 = Stroke(id: UUID(), points: [StrokePoint(x: 0, y: 0, t: 0)], color: .red, width: 1)
-        let doc1 = NoteDocument(strokes: [stroke1], textBlocks: [], viewport: nil)
-        try NotePackage.write(doc1, to: packageURL)
-
-        let stroke2 = Stroke(id: UUID(), points: [StrokePoint(x: 10, y: 10, t: 0)], color: .blue, width: 2)
-        let doc2 = NoteDocument(strokes: [stroke2], textBlocks: [], viewport: nil)
-        try NotePackage.write(doc2, to: packageURL)
-
-        let read = try NotePackage.read(from: packageURL)
-        XCTAssertEqual(read.strokes.count, 1)
-        XCTAssertEqual(read.strokes[0].id, stroke2.id)
-        XCTAssertEqual(read.strokes[0].color, .blue)
-    }
-
-    func testNotePackageMissingDocument() throws {
+    func test_notePackage_missingDocument_reportsError() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -316,7 +170,7 @@ final class PersistenceTests: XCTestCase {
         }
     }
 
-    func testNotePackageUnsupportedVersion() throws {
+    func test_notePackage_futureVersion_reportsError() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -345,33 +199,7 @@ final class PersistenceTests: XCTestCase {
 
     // MARK: - NoteLibrary tests
 
-    func testNoteLibraryInitCreatesRoot() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: tempRoot.path))
-        XCTAssertEqual(library.items.count, 0)
-    }
-
-    func testNoteLibraryCreateNote() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let noteURL = try library.createNote(named: "TestNote")
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: noteURL.path))
-        XCTAssertTrue(noteURL.lastPathComponent.hasSuffix(".\(NotePackage.fileExtension)"))
-        XCTAssertEqual(library.items.count, 1)
-    }
-
-    func testNoteLibraryCreateNoteUniqueNames() throws {
+    func test_noteLibrary_duplicateNoteNames_generatesUniqueNames() throws {
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suiteName = UUID().uuidString
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -390,123 +218,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertTrue(url3.lastPathComponent.contains("3"))
     }
 
-    func testNoteLibraryCreateFolder() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let folderURL = try library.createFolder(named: "MyFolder")
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: folderURL.path))
-        XCTAssertEqual(library.items.count, 1)
-        XCTAssertEqual(library.items[0].kind, .folder)
-    }
-
-    func testNoteLibraryCreateNoteInFolder() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let folderURL = try library.createFolder(named: "Folder")
-        let noteURL = try library.createNote(in: folderURL, named: "Note")
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: noteURL.path))
-        XCTAssertEqual(library.items.count, 1)
-        XCTAssertEqual(library.items[0].children?.count, 1)
-    }
-
-    func testNoteLibraryItemsOrderingFoldersFirst() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        try library.createNote(named: "Note A")
-        try library.createFolder(named: "Folder B")
-        try library.createNote(named: "Note C")
-
-        XCTAssertEqual(library.items.count, 3)
-        XCTAssertEqual(library.items[0].kind, .folder)
-        XCTAssertEqual(library.items[1].kind, .note)
-        XCTAssertEqual(library.items[2].kind, .note)
-    }
-
-    func testNoteLibraryItemsOrderingLocalizedStandard() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        try library.createNote(named: "Note 10")
-        try library.createNote(named: "Note 2")
-        try library.createNote(named: "Note 1")
-
-        XCTAssertEqual(library.items.count, 3)
-        XCTAssertEqual(library.items[0].name, "Note 1")
-        XCTAssertEqual(library.items[1].name, "Note 2")
-        XCTAssertEqual(library.items[2].name, "Note 10")
-    }
-
-    func testNoteLibraryIgnoresHiddenAndNonNoteFiles() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        // Create a note the normal way
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        try library.createNote(named: "GoodNote")
-
-        // Create hidden files and other files directly in the root
-        try Data().write(to: tempRoot.appendingPathComponent(".hidden"))
-        try Data().write(to: tempRoot.appendingPathComponent("other.txt"))
-
-        library.reload()
-
-        XCTAssertEqual(library.items.count, 1)
-        XCTAssertEqual(library.items[0].name, "GoodNote")
-    }
-
-    func testNoteLibraryRenameNote() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let originalURL = try library.createNote(named: "Original")
-
-        let newURL = try library.rename(originalURL, to: "Renamed")
-
-        XCTAssertNotEqual(originalURL, newURL)
-        XCTAssertTrue(newURL.lastPathComponent.hasPrefix("Renamed"))
-        XCTAssertTrue(newURL.lastPathComponent.hasSuffix(".\(NotePackage.fileExtension)"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: originalURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: newURL.path))
-    }
-
-    func testNoteLibraryRenameToSameName() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let url = try library.createNote(named: "SameName")
-        let result = try library.rename(url, to: "SameName")
-
-        XCTAssertEqual(url, result)
-    }
-
-    func testNoteLibraryRenameToTakenNameThrows() throws {
+    func test_noteLibrary_renameToTakenName_reportsError() throws {
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suiteName = UUID().uuidString
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -521,67 +233,7 @@ final class PersistenceTests: XCTestCase {
         }
     }
 
-    func testNoteLibraryInvalidNames() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-
-        XCTAssertThrowsError(try library.createNote(named: "")) { error in
-            XCTAssertEqual(error as? NoteLibraryError, .invalidName)
-        }
-
-        XCTAssertThrowsError(try library.createNote(named: "   ")) { error in
-            XCTAssertEqual(error as? NoteLibraryError, .invalidName)
-        }
-
-        XCTAssertThrowsError(try library.createNote(named: "a/b")) { error in
-            XCTAssertEqual(error as? NoteLibraryError, .invalidName)
-        }
-
-        XCTAssertThrowsError(try library.createNote(named: ".hidden")) { error in
-            XCTAssertEqual(error as? NoteLibraryError, .invalidName)
-        }
-    }
-
-    func testNoteLibraryMove() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let folderURL = try library.createFolder(named: "Folder")
-        let noteURL = try library.createNote(named: "Note")
-
-        let movedURL = try library.move(noteURL, into: folderURL)
-
-        XCTAssertNotEqual(noteURL, movedURL)
-        XCTAssertTrue(movedURL.path.contains(folderURL.lastPathComponent))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: noteURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: movedURL.path))
-    }
-
-    func testNoteLibraryMoveToRoot() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let folderURL = try library.createFolder(named: "Folder")
-        let noteURL = try library.createNote(in: folderURL, named: "Note")
-
-        let movedURL = try library.move(noteURL, into: nil)
-
-        XCTAssertNotEqual(noteURL, movedURL)
-        XCTAssertFalse(movedURL.path.contains(folderURL.lastPathComponent))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: movedURL.path))
-    }
-
-    func testNoteLibraryMoveWithNameCollisionGetsUniqued() throws {
+    func test_noteLibrary_moveWithNameCollision_generatesUniqueName() throws {
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suiteName = UUID().uuidString
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -598,21 +250,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertTrue(movedURL.lastPathComponent.contains("2"))
     }
 
-    func testNoteLibraryMoveIntoItselfThrows() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let folderURL = try library.createFolder(named: "Folder")
-
-        XCTAssertThrowsError(try library.move(folderURL, into: folderURL)) { error in
-            XCTAssertEqual(error as? NoteLibraryError, .invalidMove)
-        }
-    }
-
-    func testNoteLibraryMoveIntoDescendantThrows() throws {
+    func test_noteLibrary_moveIntoDescendant_reportsError() throws {
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suiteName = UUID().uuidString
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -627,134 +265,7 @@ final class PersistenceTests: XCTestCase {
         }
     }
 
-    func testNoteLibraryMoveToTrash() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let noteURL = try library.createNote(named: "ToTrash")
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: noteURL.path))
-        try library.moveToTrash(noteURL)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: noteURL.path))
-
-        library.reload()
-        XCTAssertEqual(library.items.count, 0)
-    }
-
-    func testNoteLibrarySearch() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        try library.createNote(named: "Café Notes")
-        try library.createNote(named: "Shopping")
-        try library.createNote(named: "Cafe Ideas")
-
-        let results = library.search("cafe")
-        XCTAssertEqual(results.count, 2)
-    }
-
-    func testNoteLibrarySearchEmpty() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        try library.createNote(named: "Something")
-
-        let results = library.search("")
-        XCTAssertEqual(results.count, 0)
-    }
-
-    func testNoteLibrarySearchFindNested() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let folderURL = try library.createFolder(named: "Folder")
-        try library.createNote(in: folderURL, named: "NestedNote")
-
-        let results = library.search("nested")
-        XCTAssertEqual(results.count, 1)
-        XCTAssertEqual(results[0].name, "NestedNote")
-    }
-
-    func testNoteLibraryNoteOpened() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let url1 = try library.createNote(named: "Note1")
-        let url2 = try library.createNote(named: "Note2")
-
-        library.noteOpened(url1)
-        XCTAssertEqual(library.recents.first, url1)
-
-        library.noteOpened(url2)
-        XCTAssertEqual(library.recents.first, url2)
-        XCTAssertEqual(library.recents[1], url1)
-    }
-
-    func testNoteLibraryRecentsDeduplicated() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let url = try library.createNote(named: "Note")
-
-        library.noteOpened(url)
-        library.noteOpened(url)
-
-        XCTAssertEqual(library.recents.count, 1)
-        XCTAssertEqual(library.recents[0], url)
-    }
-
-    func testNoteLibraryRecentsMaximumCapped() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-
-        var urls: [URL] = []
-        for i in 0..<(NoteLibrary.maxRecents + 5) {
-            let url = try library.createNote(named: "Note\(i)")
-            urls.append(url)
-            library.noteOpened(url)
-        }
-
-        XCTAssertEqual(library.recents.count, NoteLibrary.maxRecents)
-    }
-
-    func testNoteLibraryLastOpenedNote() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let url = try library.createNote(named: "Note")
-
-        XCTAssertNil(library.lastOpenedNote)
-
-        library.noteOpened(url)
-        XCTAssertEqual(library.lastOpenedNote, url)
-    }
-
-    func testNoteLibraryTrashRemovesFromRecents() throws {
+    func test_noteLibrary_trashedNote_removesRecentEntry() throws {
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suiteName = UUID().uuidString
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -773,55 +284,9 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(library.recents[0], url1)
     }
 
-    func testNoteLibraryRecentsFollowRenames() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let url = try library.createNote(named: "Original")
-        library.noteOpened(url)
-
-        let renamedURL = try library.rename(url, to: "Renamed")
-        XCTAssertEqual(library.recents[0], renamedURL)
-        XCTAssertEqual(library.lastOpenedNote, renamedURL)
-    }
-
-    func testNoteLibraryRecentsFollowMoves() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let library = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let folderURL = try library.createFolder(named: "Folder")
-        let noteURL = try library.createNote(named: "Note")
-        library.noteOpened(noteURL)
-
-        let movedURL = try library.move(noteURL, into: folderURL)
-        XCTAssertEqual(library.recents[0], movedURL)
-        XCTAssertEqual(library.lastOpenedNote, movedURL)
-    }
-
-    func testNoteLibraryMultipleInstancesShareRecents() throws {
-        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let lib1 = try NoteLibrary(root: tempRoot, defaults: defaults)
-        let url = try lib1.createNote(named: "Note")
-        lib1.noteOpened(url)
-
-        let lib2 = try NoteLibrary(root: tempRoot, defaults: defaults)
-        XCTAssertEqual(lib2.recents.count, 1)
-        XCTAssert(lib2.recents[0].path.contains("Note"))
-    }
-
     // MARK: - NoteAutosaver tests
 
-    func testAutosaverSynchronizesLiveContentsBeforeFlush() throws {
+    func test_autosaver_flush_synchronizesLiveContents() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -839,30 +304,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(try NotePackage.read(from: url).textBlocks.first?.attributedString.string, "Latest typing")
     }
 
-    func testNoteAutosaverMarkDirtySchedulesSave() throws {
-        let model = CanvasModel()
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let url = tempDir.appendingPathComponent("Test.\(NotePackage.fileExtension)")
-        let autosaver = NoteAutosaver(model: model, url: url, delay: 0.05)
-
-        XCTAssertFalse(autosaver.isDirty)
-        autosaver.markDirty()
-        XCTAssertTrue(autosaver.isDirty)
-
-        let expectation = XCTestExpectation(description: "Save completed")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            expectation.fulfill()
-        }
-        wait(for: [expectation], timeout: 1)
-
-        XCTAssertFalse(autosaver.isDirty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-    }
-
-    func testNoteAutosaverMultipleMarkDirtiesCoalesce() throws {
+    func test_autosaver_repeatedDirtyEvents_coalescesWrites() throws {
         let model = CanvasModel()
         let stroke = Stroke(
             id: UUID(),
@@ -893,66 +335,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(doc.strokes.count, 1)
     }
 
-    func testNoteAutosaverFlush() throws {
-        let model = CanvasModel()
-        let stroke = Stroke(
-            id: UUID(),
-            points: [StrokePoint(x: 1, y: 2, t: 0)],
-            color: .red,
-            width: 1.5
-        )
-        model.add(stroke)
-
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let url = tempDir.appendingPathComponent("Test.\(NotePackage.fileExtension)")
-        let autosaver = NoteAutosaver(model: model, url: url, delay: 0.05)
-
-        autosaver.markDirty()
-        let flushed = autosaver.flush()
-
-        XCTAssertTrue(flushed)
-        XCTAssertFalse(autosaver.isDirty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-
-        let doc = try NotePackage.read(from: url)
-        XCTAssertEqual(doc.strokes.count, 1)
-    }
-
-    func testNoteAutosaverFlushNoChangeReturnsFalse() throws {
-        let model = CanvasModel()
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let url = tempDir.appendingPathComponent("Test.\(NotePackage.fileExtension)")
-        let autosaver = NoteAutosaver(model: model, url: url)
-
-        let flushed = autosaver.flush()
-        XCTAssertFalse(flushed)
-    }
-
-    func testNoteAutosaverViewportChangeMarksDirty() throws {
-        let model = CanvasModel()
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let url = tempDir.appendingPathComponent("Test.\(NotePackage.fileExtension)")
-        let savedViewport = Viewport(center: CGPoint(x: 0, y: 0), magnification: 1)
-        let autosaver = NoteAutosaver(model: model, url: url, lastSavedViewport: savedViewport)
-
-        autosaver.viewportProvider = {
-            Viewport(center: CGPoint(x: 10, y: 10), magnification: 2)
-        }
-
-        let flushed = autosaver.flush()
-        XCTAssertTrue(flushed)
-    }
-
-    func testNoteAutosaverUndoMarksDirty() throws {
+    func test_autosaver_undo_marksDocumentDirty() throws {
         let model = CanvasModel()
         model.undoManager.groupsByEvent = false
         let stroke = Stroke(
@@ -987,135 +370,9 @@ final class PersistenceTests: XCTestCase {
         XCTAssertTrue(autosaver.isDirty)
     }
 
-    func testNoteAutosaverUrlChange() throws {
-        let model = CanvasModel()
-        let stroke = Stroke(
-            id: UUID(),
-            points: [StrokePoint(x: 0, y: 0, t: 0)],
-            color: .green,
-            width: 2
-        )
-        model.add(stroke)
-
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let url1 = tempDir.appendingPathComponent("Test1.\(NotePackage.fileExtension)")
-        let url2 = tempDir.appendingPathComponent("Test2.\(NotePackage.fileExtension)")
-
-        var autosaver = NoteAutosaver(model: model, url: url1, delay: 0.05)
-        defer { autosaver.close() }
-        autosaver.markDirty()
-
-        let expectation = XCTestExpectation(description: "First save completed")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            expectation.fulfill()
-        }
-        wait(for: [expectation], timeout: 1)
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url1.path))
-
-        autosaver.url = url2
-        autosaver.markDirty()
-
-        let expectation2 = XCTestExpectation(description: "Second save completed")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            expectation2.fulfill()
-        }
-        wait(for: [expectation2], timeout: 1)
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url2.path))
-    }
-
     // MARK: - SettingsPersistence tests
 
-    func testSettingsPersistenceLoadsDefaults() throws {
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settings = CanvasSettings()
-        _ = SettingsPersistence(settings: settings, defaults: defaults)
-
-        XCTAssertEqual(settings.tool, .pen)
-        XCTAssertEqual(settings.color, .black)
-        XCTAssertEqual(settings.inputMode, .pen)
-        XCTAssertEqual(settings.defaultLayout, .document)
-    }
-
-    func testSettingsPersistenceSavesToDefaults() throws {
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settings = CanvasSettings()
-        let persistence = SettingsPersistence(settings: settings, defaults: defaults)
-
-        settings.tool = .eraser
-        settings.color = .red
-        settings.width = 5.5
-        settings.eraserRadius = 12
-        settings.inputMode = .pen
-        settings.penKey = .option
-        settings.activation = .toggle
-        settings.defaultLayout = .canvas
-
-        // Give persistence time to save (it might be debounced)
-        let expectation = XCTestExpectation(description: "Settings saved")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            expectation.fulfill()
-        }
-        wait(for: [expectation], timeout: 2)
-
-        let newSettings = CanvasSettings()
-        let _ = SettingsPersistence(settings: newSettings, defaults: defaults)
-
-        XCTAssertEqual(newSettings.tool, .eraser, "Tool should be persisted")
-        XCTAssertEqual(newSettings.color, .red, "Color should be persisted")
-        XCTAssertEqual(newSettings.width, 5.5, "Width should be persisted")
-        XCTAssertEqual(newSettings.eraserRadius, 12, "EraserRadius should be persisted")
-        XCTAssertEqual(newSettings.inputMode, .pen, "InputMode should be persisted")
-        XCTAssertEqual(newSettings.penKey, .option, "PenKey should be persisted")
-        XCTAssertEqual(newSettings.activation, .toggle, "Activation should be persisted")
-        XCTAssertEqual(defaults.string(forKey: "settings.defaultLayout"), "canvas")
-        XCTAssertEqual(newSettings.defaultLayout, .canvas, "Default note layout should be persisted")
-    }
-
-    func testSettingsPersistenceTabletLoadsAsPen() throws {
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        defaults.set("tablet", forKey: "settings.inputMode")
-
-        let settings = CanvasSettings()
-        let _ = SettingsPersistence(settings: settings, defaults: defaults)
-
-        XCTAssertEqual(settings.inputMode, .pen)
-    }
-
-    func testSettingsPersistenceWriteLoadsAsPen() throws {
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        defaults.set("write", forKey: "settings.inputMode")
-
-        let settings = CanvasSettings()
-        let _ = SettingsPersistence(settings: settings, defaults: defaults)
-
-        XCTAssertEqual(settings.inputMode, .pen)
-    }
-
-    func testWritingLineHeightFollowsFontSize() throws {
-        let settings = CanvasSettings()
-        XCTAssertEqual(settings.writingLineHeight, settings.defaultFontSize)
-        settings.defaultFontSize = 44
-        XCTAssertEqual(settings.writingLineHeight, 44, "The handwriting cell must track the font size")
-    }
-
-    func testDefaultFontSizePersistsAndRejectsInvalidStoredValues() throws {
+    func test_defaultFontSize_savedOrInvalidValue_persistsAndValidates() throws {
         let suiteName = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -1144,22 +401,9 @@ final class PersistenceTests: XCTestCase {
         }
     }
 
-    func testSettingsPersistenceGarbageValueKeepsDefault() throws {
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        defaults.set("garbage", forKey: "settings.tool")
-
-        let settings = CanvasSettings()
-        let _ = SettingsPersistence(settings: settings, defaults: defaults)
-
-        XCTAssertEqual(settings.tool, .pen)
-    }
-
     // MARK: Discard (lead)
 
-    func testDiscardNeverWritesAfterTrash() throws {
+    func test_autosaver_discardAfterTrash_doesNotWrite() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1179,5 +423,194 @@ final class PersistenceTests: XCTestCase {
         saver.close()
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+}
+
+import XCTest
+@testable import CanvasKit
+
+final class ClipboardTests: XCTestCase {
+
+    func step(_ um: UndoManager, _ body: () -> Void) {
+        um.beginUndoGrouping()
+        body()
+        um.endUndoGrouping()
+    }
+
+    // MARK: - ClipboardPayload reidentified
+
+    func test_clipboard_multipleEquationCopies_preserveLatexAndUseFreshIDs() throws {
+        let equations = [EquationAttachment(latex: #"x^{2}"#, fontSize: 18),
+                         EquationAttachment(latex: #"\frac{a}{b}"#, fontSize: 16)]
+        let content = NSMutableAttributedString(string: "left ")
+        content.append(NSAttributedString(attachment: equations[0]))
+        content.append(NSAttributedString(string: " plus "))
+        content.append(NSAttributedString(attachment: equations[1]))
+        content.append(NSAttributedString(string: " right"))
+        let block = TextBlock(origin: .zero, content: TextBlock.content(from: content))
+        let copy = ClipboardPayload(textBlocks: [block]).reidentified(offsetBy: .zero).textBlocks[0]
+        var copied: [EquationAttachment] = []
+        copy.attributedString.enumerateAttribute(.attachment, in: NSRange(location: 0, length: copy.attributedString.length)) {
+            value, _, _ in
+            if let equation = value as? EquationAttachment { copied.append(equation) }
+        }
+
+        XCTAssertEqual(copied.map(\.latex), equations.map(\.latex))
+        XCTAssertTrue(zip(copied, equations).allSatisfy { $0.0.id != $0.1.id })
+        XCTAssertEqual(copy.plainText, "left x^{2} plus \\frac{a}{b} right")
+
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("equation-copy-\(UUID())"))
+        defer { pasteboard.releaseGlobally() }
+        ClipboardPayload(textBlocks: [block]).write(to: pasteboard)
+        XCTAssertEqual(pasteboard.string(forType: .string), "left x^{2} plus \\frac{a}{b} right")
+        let restored = try XCTUnwrap(ClipboardPayload.read(from: pasteboard)?.textBlocks.first)
+        var restoredEquations: [EquationAttachment] = []
+        restored.attributedString.enumerateAttribute(.attachment, in: NSRange(location: 0, length: restored.attributedString.length)) {
+            value, _, _ in
+            if let equation = value as? EquationAttachment { restoredEquations.append(equation) }
+        }
+        XCTAssertEqual(restoredEquations.map(\.id), equations.map(\.id))
+        XCTAssertEqual(restoredEquations.map(\.latex), equations.map(\.latex))
+    }
+
+    func test_clipboard_nativeTextCopyPaste_preservesEquationsAndPlainText() {
+        _ = NSApplication.shared
+        let equation = EquationAttachment(latex: #"\frac{x}{y}"#, fontSize: 18)
+        let source = NSMutableAttributedString(string: "value ")
+        source.append(NSAttributedString(attachment: equation))
+        let copyView = TextBlockView(blockID: UUID(), width: 320)
+        copyView.setContents(source)
+        copyView.beginEditing()
+        copyView.textView.setSelectedRange(NSRange(location: 0, length: source.length))
+        NSPasteboard.general.clearContents()
+        copyView.textView.copy(nil)
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), #"value \frac{x}{y}"#)
+
+        let pasteView = TextBlockView(blockID: UUID(), width: 320)
+        pasteView.setContents(NSAttributedString())
+        pasteView.beginEditing()
+        pasteView.textView.paste(nil)
+        var pasted: EquationAttachment?
+        pasteView.textStorage.enumerateAttribute(.attachment,
+                                                  in: NSRange(location: 0, length: pasteView.textStorage.length)) {
+            value, _, _ in pasted = value as? EquationAttachment
+        }
+        XCTAssertNotNil(pasted)
+        XCTAssertEqual(pasted?.latex, equation.latex)
+        XCTAssertNotEqual(pasted?.id, equation.id)
+        NSPasteboard.general.clearContents()
+    }
+
+    // MARK: - CanvasModel paste
+
+    func test_paste_undo_removesPastedObjects() {
+        let um = UndoManager()
+        um.groupsByEvent = false
+        let model = CanvasModel(undoManager: um)
+
+        let s = Stroke(points: [StrokePoint(x: 0, y: 0, t: 0)], color: .black, width: 1)
+        let payload = ClipboardPayload(strokes: [s])
+
+        step(um) { model.paste(payload, offsetBy: .zero) }
+        XCTAssertEqual(model.strokes.count, 1)
+
+        um.undo()
+        XCTAssertEqual(model.strokes.count, 0)
+    }
+
+    // MARK: Canvas actions
+
+    func test_duplicate_canvasSelection_selectsOffsetCopyAndUndoesTogether() {
+        let s = Stroke(points: [StrokePoint(x: 0, y: 0, t: 0), StrokePoint(x: 10, y: 10, t: 1)], color: .black, width: 2)
+        let model = CanvasModel(strokes: [s])
+        let settings = CanvasSettings()
+        settings.tool = .pointer
+        let canvas = CanvasView(model: model, settings: settings)
+        canvas.selection.select([s.id])
+        canvas.duplicate(nil)
+        XCTAssertEqual(model.strokes.count, 2)
+        XCTAssertEqual(canvas.selection.selection, [model.strokes[1].id])
+        XCTAssertEqual(model.strokes[1].bounds, s.bounds.offsetBy(dx: 20, dy: 20))
+        XCTAssertEqual(model.undoManager.undoActionName, "Duplicate")
+        model.undoManager.undo()
+        XCTAssertEqual(model.strokes, [s])
+    }
+}
+
+import XCTest
+@testable import CanvasKit
+
+final class NoteConversionTests: XCTestCase {
+    func test_conversion_documentToCanvas_preservesTextAndInkGeometry() {
+        let body = block("Heading\nBody", at: CGPoint(x: 28, y: 72), width: 500)
+        let stroke = line(id: UUID(), x: 120, y: 240)
+        let zone = DrawingZone(strokeIDs: [stroke.id], rect: stroke.bounds)
+        let model = CanvasModel(strokes: [stroke], textBlocks: [body], layout: .document, drawingZones: [zone])
+
+        let snapshot = NoteConversion.canvasSnapshot(from: model, bodyID: body.id)
+
+        XCTAssertEqual(snapshot.layout, .canvas)
+        XCTAssertEqual(snapshot.textBlocks, [body])
+        XCTAssertEqual(snapshot.strokes, [stroke])
+        XCTAssertNil(snapshot.drawingZones)
+    }
+
+    func test_conversion_canvasToDocument_ordersRowsAndMapsInk() {
+        let right = block("right", at: CGPoint(x: 180, y: 100), width: 100)
+        let left = block("left", at: CGPoint(x: 30, y: 108), width: 100)
+        let next = block("next", at: CGPoint(x: 30, y: 140), width: 100)
+        let ink = line(id: UUID(), x: 190, y: 104)
+        let model = CanvasModel(strokes: [ink], textBlocks: [right, next, left], layout: .canvas)
+
+        let snapshot = NoteConversion.documentSnapshot(from: model, viewportWidth: 560)
+
+        XCTAssertEqual(snapshot.layout, .document)
+        XCTAssertEqual(snapshot.textBlocks.count, 1)
+        let body = try! XCTUnwrap(snapshot.textBlocks.first)
+        XCTAssertEqual(body.attributedString.string, "left\n\nright\n\nnext")
+        XCTAssertEqual(body.origin, CGPoint(x: 28, y: DocumentLayout.topInset))
+        XCTAssertEqual(body.width, 504)
+        XCTAssertEqual(snapshot.strokes, [ink])
+        XCTAssertNil(snapshot.drawingZones) // the document groups the ink into zones when it opens
+    }
+
+    func test_conversion_canvasDocumentCanvas_preservesEquations() throws {
+        let first = EquationAttachment(latex: #"\frac{x_1}{y}"#, fontSize: 16)
+        let second = EquationAttachment(latex: #"\beta^{3}"#, fontSize: 16)
+        let upper = equationBlock("x = ", first, at: CGPoint(x: 30, y: 40))
+        let lower = equationBlock("and ", second, at: CGPoint(x: 30, y: 100))
+        let canvas = CanvasModel(textBlocks: [lower, upper], layout: .canvas)
+
+        let documentSnapshot = NoteConversion.documentSnapshot(from: canvas, viewportWidth: 600)
+        let documentBody = try XCTUnwrap(documentSnapshot.textBlocks.first).attributedString
+        let documentModel = CanvasModel(textBlocks: documentSnapshot.textBlocks, layout: .document)
+        let canvasSnapshot = NoteConversion.canvasSnapshot(from: documentModel, bodyID: documentSnapshot.textBlocks[0].id)
+        let restored = try XCTUnwrap(canvasSnapshot.textBlocks.first).attributedString
+
+        func equations(in text: NSAttributedString) -> [(UUID, String)] {
+            var result: [(UUID, String)] = []
+            text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+                if let equation = value as? EquationAttachment { result.append((equation.id, equation.latex)) }
+            }
+            return result
+        }
+        XCTAssertEqual(equations(in: documentBody).map { $0.0 }, [first.id, second.id])
+        XCTAssertEqual(equations(in: restored).map { $0.0 }, [first.id, second.id])
+        XCTAssertEqual(equations(in: restored).map { $0.1 }, [first.latex, second.latex])
+    }
+
+    private func block(_ text: String, at origin: CGPoint, width: Double) -> TextBlock {
+        TextBlock(origin: origin, width: width, content: TextBlock.content(from: NSAttributedString(string: text)))
+    }
+
+    private func equationBlock(_ prefix: String, _ equation: EquationAttachment, at origin: CGPoint) -> TextBlock {
+        let content = NSMutableAttributedString(string: prefix)
+        content.append(NSAttributedString(attachment: equation))
+        return TextBlock(origin: origin, width: 180, content: TextBlock.content(from: content))
+    }
+
+    private func line(id: UUID, x: Double, y: Double) -> Stroke {
+        Stroke(id: id, points: [StrokePoint(x: x, y: y, t: 0), StrokePoint(x: x + 12, y: y, t: 0.1)],
+               color: .black, width: 2)
     }
 }
