@@ -94,8 +94,6 @@ public final class ScribePreviewPill: NSView {
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
-        // DBG-CLICK
-        NSLog("DBG-CLICK pill.hitTest sup=%@ local=%@ cands=%d msg=%@ hidden=%d", NSStringFromPoint(point), NSStringFromPoint(convert(point, from: superview)), candidates.count, message ?? "nil", isHidden ? 1 : 0)
         guard !isHidden, candidate(at: convert(point, from: superview)) != nil else { return nil }
         return self
     }
@@ -116,7 +114,6 @@ public final class ScribePreviewPill: NSView {
     public override func mouseExited(with event: NSEvent) { hoveredCandidate = nil }
 
     public override func mouseDown(with event: NSEvent) {
-        NSLog("DBG-CLICK pill.mouseDown candidate=%@", candidate(at: convert(event.locationInWindow, from: nil)) ?? "nil")
         if let label = candidate(at: convert(event.locationInWindow, from: nil)) { onSelect?(label) }
     }
 
@@ -217,10 +214,9 @@ public final class ScribePreviewPill: NSView {
 
         let previewRect = previewTextRect
         let space = word == nil ? 0 : width(of: " ") + Self.previewPadX
-        let placeholder = false
-        contextLayer.string = placeholder ? "Write on the trackpad" : context
-        contextLayer.foregroundColor = (placeholder ? NSColor.tertiaryLabelColor : NSColor.secondaryLabelColor).cgColor
-        contextLayer.alignmentMode = placeholder ? .center : .right
+        contextLayer.string = context
+        contextLayer.foregroundColor = NSColor.secondaryLabelColor.cgColor
+        contextLayer.alignmentMode = .right
         contextLayer.frame = CGRect(x: Self.insetX, y: y, width: max(0, previewRect.minX - space - Self.insetX), height: lineHeight)
         contextLayer.opacity = showMessage || showCandidates ? 0 : 1
         layoutCandidates(visible: showCandidates, y: y)

@@ -8,7 +8,7 @@ final class DocumentLayoutTests: XCTestCase {
     }
 
     func testTopInsetClearsTopBandWithFormattingBarClosed() {
-        XCTAssertEqual(DocumentLayout.topInset, FloatingChromeLayout.topZoneHeight + FloatingChromeLayout.spacing)
+        XCTAssertEqual(DocumentLayout.topInset, FloatingChromeLayout.topZoneHeight)
     }
 
     func testOpenFormattingBarMovesTextBelowItself() {

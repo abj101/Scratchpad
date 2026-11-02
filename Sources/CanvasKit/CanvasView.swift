@@ -600,9 +600,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             .sink { [weak self] tool in
                 guard let self else { return }
                 #if DEBUG
-                NSLog("DBG tool -> %@\n%@", tool.rawValue, Thread.callStackSymbols.prefix(10).joined(separator: "\n"))
-                #endif
-                #if DEBUG
                 if self.isCapturingGlyphs { return }
                 #endif
                 self.cancelGesture()
@@ -827,9 +824,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     private func applyInputMode(_ mode: InputMode) {
         guard mode != activeMode else { return }
-        #if DEBUG
-        NSLog("DBG inputMode %@ -> %@", activeMode.rawValue, mode.rawValue)
-        #endif
         // In toggle mode, changing input modes ends the current drawing gesture;
         // commit it through the same path as lifting the pen.
         if activeMode == .pen, settings.activation == .toggle, relativeSource.isDrawing {
@@ -2914,13 +2908,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         if tap.flags == .control { toggleScribeMath() } // else { toggleWritingAutoAdvance() }
     }
 
-    private func scribeDocumentContext() -> String? {
-        guard layout == .document, model.effectiveLayout == .document, let view = documentBodyView else { return nil }
-        let string = view.textStorage.string as NSString
-        let index = min(max(scribeDocumentIndex ?? string.length, 0), string.length)
-        return string.substring(to: index)
-    }
-
     private func formattedScribePhrase(_ raw: String, pauses: [Double]?) -> String {
         if layout == .document, model.effectiveLayout == .document, let view = documentBodyView {
             let string = view.textStorage.string as NSString
@@ -2970,14 +2957,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         let strokes = writtenLetters.flatMap(\.strokes)
         let ids = strokes.map(\.id)
         let generation = scribeLiveGeneration
-        #if DEBUG
-        let began = CFAbsoluteTimeGetCurrent()
-        #endif
         Task { [weak self] in
             let text = ScribeText.normalized(await recognizer.text(for: strokes))
-            #if DEBUG
-            NSLog("Scribe live recognition: %d strokes, %.0f ms", strokes.count, (CFAbsoluteTimeGetCurrent() - began) * 1000)
-            #endif
             guard let self else { return }
             guard self.scribeLiveGeneration == generation else { return }
             self.scribeLiveRunning = false
@@ -3129,25 +3110,10 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     // MARK: Provisional text
 
-    /// The target block's committed text (the model's, which never holds provisional text).
-    private func scribeCommittedText() -> String {
-        if layout == .document, model.effectiveLayout == .document, let view = documentBodyView {
-            let contents = NSMutableString(string: view.textStorage.string)
-            if let provisional = scribeProvisional, NSMaxRange(provisional.range) <= contents.length {
-                contents.deleteCharacters(in: provisional.range)
-            }
-            return contents as String
-        }
-        return scribeTarget.flatMap { model.textBlock(id: $0) }?.attributedString.string ?? ""
-    }
-
     /// Show `text` (formatted here) as dim provisional text at the end of the target, replacing the
     /// previous provisional text; nil removes it. No undo step and nothing reaches the model but a
     /// block created for it (silently) and its laid-out height.
     private func setScribeProvisional(_ raw: String?) {
-        #if DEBUG
-        let start = CFAbsoluteTimeGetCurrent()
-        #endif
         removeProvisionalText()
         guard let raw, !raw.isEmpty else {
             if scribeProvisionalMadeBlock, let id = scribeTarget {
@@ -3170,9 +3136,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }
         insertProvisional(raw)
         scribeTargetDidChange()
-        #if DEBUG
-        NSLog("Scribe provisional: %.1f ms", (CFAbsoluteTimeGetCurrent() - start) * 1000)
-        #endif
     }
 
     private func insertProvisional(_ raw: String) {
@@ -3307,9 +3270,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             guard token == self.scribePolishToken,
                   let merged = ScribePolish.merge(polished: polished, raw: piece), merged != piece,
                   var block = self.model.textBlock(id: id) else { return }
-            #if DEBUG
-            NSLog("Scribe polish: \"%@\" -> \"%@\" (model: \"%@\")", piece, merged, polished)
-            #endif
             // The piece never contains a lock (it starts after them), so locks stay as they are;
             // the confident words of this edit are added, at their place in the block.
             let newLocks = locks + ScribePolish.confidentLocks(raw: piece, merged: merged).map {
@@ -4022,17 +3982,10 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                                       top: top, bottom: 0, left: left)
     }
 
-    /// Update the caret at the end of the target's text and the panel's recent words.
+    /// Update the caret at the end of the target's text.
     func refreshScribeTarget() {
         guard activeMode == .scribe else { return }
         let block = scribeTarget.flatMap { model.textBlock(id: $0) }
-        let text = scribeCommittedText()
-        let context: String
-        if layout == .document, let prefix = scribeDocumentContext() {
-            context = prefix
-        } else {
-            context = text
-        }
         var caret: CGRect?
         if let block, let view = textViews[block.id] {
             let isBody = layout == .document && model.effectiveLayout == .document
@@ -4150,11 +4103,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         guard !followSuspended else { return }
         let clip = scrollView.contentView
         let want = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin
-        #if DEBUG
-        if activeMode == .scribe, abs(want.y - origin.y) > 0.5 {
-            NSLog("DBG scribe follow: page clamps %.1f -> %.1f; the caret cannot clear the panel", origin.y, want.y)
-        }
-        #endif
         guard want != clip.bounds.origin else { return stopFollowingScroll() }
         followOrigin = want
         followTarget = worldRect(for: visibleRect).offsetBy(dx: want.x - clip.bounds.origin.x,
@@ -4231,11 +4179,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private func followWritingCell(target: CGRect? = nil) {
         guard !followSuspended, let scrollView = enclosingScrollView else { return }
         guard let followRect = target ?? (activeMode == .scribe ? scribeCaretRect : writingCell?.rect) else {
-            #if DEBUG
-            if activeMode == .scribe {
-                NSLog("DBG scribe follow: no caret rect (target %@)", scribeTarget?.uuidString ?? "nil")
-            }
-            #endif
             return
         }
         let m = magnification
@@ -4657,7 +4600,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     /// Relative mode draws at the pointer; an absolute-mode click puts the pen
     /// down at the mapped finger position while touches continue to supply motion.
     public override func mouseDown(with event: NSEvent) {
-        NSLog("DBG-CLICK canvas.mouseDown")
         if settings.isToolMenuPresented {
             settings.toolMenu = nil
             return
@@ -5065,10 +5007,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             return
         }
         guard let s = session else { return }
-        #if DEBUG
-        NSLog("DBG finishEditing draft=%@ tool=%@ mode=%@\n%@", s.isDraft ? "y" : "n", settings.tool.rawValue, activeMode.rawValue,
-              Thread.callStackSymbols.prefix(8).joined(separator: "\n"))
-        #endif
         session = nil
         refreshEditingTextFormatting()
         let view = s.view
