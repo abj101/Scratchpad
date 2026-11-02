@@ -1,6 +1,7 @@
 name: Scratchpad
-deploymentTarget:
-  macOS: 14.0
+options:
+  deploymentTarget:
+    macOS: "14.0"
 
 packages:
   CanvasKit:

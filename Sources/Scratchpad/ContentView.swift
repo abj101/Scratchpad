@@ -272,7 +272,7 @@ extension View {
 
     @ViewBuilder
     func scratchpadWritingToolsAffordance(enabled: Bool) -> some View {
-        if #available(macOS 15.0, *) {
+        if #available(macOS 15.4, *) {
             writingToolsAffordanceVisibility(enabled ? .automatic : .hidden)
         } else {
             self
