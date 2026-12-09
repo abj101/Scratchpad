@@ -1214,7 +1214,9 @@ def export(args: argparse.Namespace) -> None:
         'compiledBundleSHA256': bundle_digest(compiled),
         **calibration,
         'mathLMSHA256': digest(lm_path),
-        'metrics': metrics,
+        # Repo-relative source paths keep machine paths out of the shipped manifest.
+        'metrics': {**metrics, **({'sourceHashes': {
+            k.removeprefix(f'{ROOT}/'): v for k, v in metrics['sourceHashes'].items()}} if 'sourceHashes' in metrics else {})},
     }
     write_json(out / 'MathGlyphs-manifest.json', manifest)
     write_json(out / 'export.json', {

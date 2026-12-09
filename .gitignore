@@ -58,3 +58,6 @@ venv/
 .AppleDouble
 *.swp
 *~
+
+# Local web experiments
+/web/
