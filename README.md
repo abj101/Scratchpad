@@ -1,18 +1,22 @@
 # Scratchpad
 
-A native macOS notes app that lets you write by hand on your Mac's trackpad.
+**Handwriting for the Mac, on the trackpad you already have.** Write with your finger and Scratchpad turns it into typed text and real equations. No tablet or stylus needed.
 
 [![CI](https://github.com/abj101/Scratchpad/actions/workflows/ci.yml/badge.svg)](https://github.com/abj101/Scratchpad/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/abj101/Scratchpad)](https://github.com/abj101/Scratchpad/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-<img src="docs/screenshot.png" alt="A Scratchpad note with typed text above a hand-drawn graph of projectile motion" width="600">
+<img src="docs/screenshot.png" alt="A Scratchpad note with typed text above a hand-drawn graph with handwritten labels" width="600">
 
-- **Handwriting to text.** Write letters on the trackpad and they become typed text.
-- **Handwritten math.** Write an equation and get an editable one (experimental).
-- **Ink and text together.** Draw anywhere in a scrolling document or on an infinite canvas.
-- **Always one shortcut away.** Press <kbd>⌘</kbd><kbd>'</kbd> to bring your note up over any app.
-- **Private.** Recognition runs on your Mac and notes are plain local files. No account, no network calls.
+## Handwriting
+
+- **The trackpad is your paper.** In writing mode the whole trackpad becomes the writing area, and a panel shows your letters enlarged as you write.
+- **Letters become text.** Each letter is recognized as you finish it. If one is misread, tap the right reading from the suggestions.
+- **Math becomes equations.** Write fractions, exponents, subscripts, roots, sums, and integrals, and get an equation you can edit (experimental).
+- **You can keep it as ink.** Sketch and write anywhere in a note, find your handwriting with <kbd>⌘</kbd><kbd>F</kbd>, and convert it to text later.
+- **It stays on your Mac.** Recognition runs on the device. No account, no network calls.
+
+Around the handwriting is a small notes app: rich text, scrolling documents or an infinite canvas, and a shortcut that brings your note up over any app.
 
 ## Install
 
@@ -26,22 +30,25 @@ If you prefer the terminal, this replaces step 3:
 xattr -dr com.apple.quarantine /Applications/Scratchpad.app
 ```
 
-Scratchpad runs on macOS 14 or later, on Apple silicon and Intel. Turning handwriting into text or equations needs **macOS 27**; on earlier versions your writing stays as ink.
+Scratchpad runs on macOS 14 or later, on Apple silicon and Intel. Recognizing handwriting needs **macOS 27**; on earlier versions your writing stays as ink.
 
-## Use
+## Start writing
+
+1. Click the writing button in the tool bar or press <kbd>4</kbd> (<kbd>Fn</kbd><kbd>4</kbd> while you are typing).
+2. Write one letter at a time with your finger, as large as the trackpad. Pause briefly and it is typed for you.
+3. Swipe with two fingers: right for a space, left to delete, up for a new line, down to switch between text and math.
+4. Press <kbd>Esc</kbd> when you are done.
 
 | Key | Action |
 | --- | --- |
-| <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> | Select, Pen, Eraser |
-| Hold <kbd>Space</kbd> | Draw with the pen as you move on the trackpad |
-| <kbd>4</kbd> | Writing mode: the trackpad becomes the writing area |
+| <kbd>4</kbd> | Writing mode |
 | <kbd>⌃</kbd><kbd>M</kbd> | Switch writing between text and math |
-| <kbd>Esc</kbd> | Leave writing mode |
+| Hold <kbd>Space</kbd> | Draw with the pen as you move on the trackpad |
+| <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> | Select, Pen, Eraser |
+| <kbd>⌃</kbd><kbd>⌘</kbd><kbd>T</kbd> | Convert selected handwriting to text |
 | <kbd>⌘</kbd><kbd>'</kbd> | Show or hide Scratchpad from any app; hold to keep it in front |
 
-While you are typing, hold <kbd>Fn</kbd> or <kbd>⌥</kbd> with these keys, or on its own to draw.
-
-In writing mode, swipe with two fingers: right for a space, left to delete, up for a new line, down to switch text and math. You can change the pen key, swipes, and shortcut in Settings (<kbd>⌘</kbd><kbd>,</kbd>).
+While you are typing, hold <kbd>Fn</kbd> or <kbd>⌥</kbd> with the tool keys, or on its own to draw. You can set up left-handed writing, swipes, the pen key, and the shortcut in Settings (<kbd>⌘</kbd><kbd>,</kbd>).
 
 Notes are saved automatically in `~/Library/Application Support/Scratchpad/Notes`.
 
