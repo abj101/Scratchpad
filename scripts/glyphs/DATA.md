@@ -7,6 +7,8 @@ build/glyph-venv/bin/python scripts/glyphs/datasets.py mw-symbols
 build/glyph-venv/bin/python scripts/glyphs/datasets.py crohme
 build/glyph-venv/bin/python scripts/glyphs/datasets.py hwrt
 build/glyph-venv/bin/python scripts/glyphs/datasets.py stats
+build/glyph-venv/bin/python scripts/glyphs/uji.py --source ujipenchars2.txt   # UCI dataset 177
+build/glyph-venv/bin/python scripts/glyphs/crohme_merge.py                    # after crohme
 ```
 
 The script writes under `ROOT/build/datasets/`. When run from a linked worktree, pass
@@ -20,7 +22,7 @@ have no writer ID, so `writer` is `null` there. CROHME formula records use the r
 writer annotation, falling back to the filename prefix before its last underscore.
 
 The single-label map is the v2 contract map. Symbols that do not linearize to exactly
-one of the 65 math labels are omitted and counted in `.pipeline-metadata.json` and
+one of the vocabulary's math labels are omitted and counted in `.pipeline-metadata.json` and
 `stats.json`. CROHME also counts held-out source expressions and duplicate isolated
 symbols. `stats.json` reports counts by source, split, and model class; it checks class
 consistency, split isolation by `ink_id`, and the 3,000,000,000-byte output cap.
@@ -54,6 +56,9 @@ copied from that assignment; the provisional split produced by the legacy reader
 ignored. `build/glyph-synth/synthetic.jsonl` is read only because the shared reader
 also handles it; synthetic records are not emitted by the `hwrt` command.
 
-Dataset licenses: MathWriting CC BY-NC-SA 4.0, CROHME 2019 CC BY-NC-SA 3.0, and HWRT
-ODbL 1.0. The pipeline writes deterministic gzip streams (`mtime=0`, empty gzip
+UJI Pen Characters v2 keeps its own split: 40 writers train, 20 validate. `uji.py` and
+`crohme_merge.py` also write `*-merge` files, pairs of neighbouring symbols labelled as junk.
+
+Dataset licenses: MathWriting CC BY-NC-SA 4.0, CROHME 2019 CC BY-NC-SA 3.0, HWRT ODbL 1.0,
+and UJI Pen Characters v2 CC BY 4.0. The pipeline writes deterministic gzip streams (`mtime=0`, empty gzip
 filename) so identical inputs produce identical output bytes.

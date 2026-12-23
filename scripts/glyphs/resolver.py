@@ -25,9 +25,48 @@ def _height(value: object) -> float | None:
     return None
 
 
+def _shared_capitals(members: Sequence[str]) -> list[str]:
+    """Capitals that share their lowercase's class (C with c, I with the 1 bar)."""
+    return [label for label in members if len(label) == 1 and label.isalpha() and label.isupper()
+            and ("1" if label == "I" else label.lower()) in members]
+
+
+def capital_share(bounds: Sequence[float], context: Mapping[str, object]) -> float:
+    """Mirrors SymbolResolver.capitalShare: height against the line, halved in math."""
+    math_mode = context.get("mode", "math") == "math"
+    height = _height(context.get("medianHeight"))
+    try:
+        box_height = abs(float(bounds[3]))
+    except (TypeError, ValueError, IndexError):
+        box_height = math.nan
+    if height is None or not math.isfinite(box_height):
+        return 0.0 if math_mode else 0.3
+    share = _sigmoid(box_height / height - 0.79)
+    return share * 0.5 if math_mode else share
+
+
 def member_weights(class_id: str, bounds: Sequence[float],
                    context: Mapping[str, object]) -> dict[str, float]:
     """Return normalized label weights for a v2 class and CGRect-style bounds."""
+    members = CLASS_LABELS.get(class_id, ())
+    capitals = _shared_capitals(members)
+    weights = _case_free_weights(class_id, bounds, context)
+    if not capitals or (class_id == "bar" and context.get("mode", "math") == "math"):
+        return weights
+    share = capital_share(bounds, context)
+    if share <= 0:
+        return weights
+    for capital in capitals:
+        base = "1" if capital == "I" else capital.lower()
+        if base in weights:
+            weight = weights[base]
+            weights[base] = weight * (1 - share)
+            weights[capital] = weight * share
+    return weights
+
+
+def _case_free_weights(class_id: str, bounds: Sequence[float],
+                       context: Mapping[str, object]) -> dict[str, float]:
     if class_id == "junk":
         return {"<unk>": 1.0}
     # New singleton classes must resolve before the staging vocab is shipped.
@@ -35,8 +74,9 @@ def member_weights(class_id: str, bounds: Sequence[float],
                         "glyph_u007B": "{", "glyph_u007D": "}"}
     if class_id in fixed_singletons:
         return {fixed_singletons[class_id]: 1.0}
-    members = CLASS_LABELS.get(class_id)
-    if members is None:
+    members = CLASS_LABELS.get(class_id, ())
+    members = tuple(label for label in members if label not in _shared_capitals(members))
+    if not members:
         return {}
     if len(members) == 1:
         return {members[0]: 1.0}

@@ -14,6 +14,38 @@ import train_v2
 
 
 class F4TrainingTests(unittest.TestCase):
+    def test_g2_capitals_take_back_raw_labels(self):
+        ids, _, label_class = train_v2.label_maps(Path(__file__).with_name('math-vocab-g2.json'))
+        self.assertEqual(len(ids), 77)
+        self.assertEqual(label_class['C'], 'glyph_u0063')
+        self.assertEqual(label_class['O'], 'ring')
+        self.assertEqual(label_class['I'], 'bar')
+        junk_a = {'label': '<unk>', 'class': 'junk', 'rawLabel': '$A$'}
+        folded_c = {'label': 'c', 'class': 'glyph_u0063', 'rawLabel': 'C'}
+        self.assertEqual(train_v2.record_class(junk_a, label_class), 'glyph_u0041')
+        self.assertEqual(train_v2.record_class(folded_c, label_class), 'glyph_u0063')
+        _, _, f7 = train_v2.label_maps(Path(__file__).with_name('math-vocab-f7.json'))
+        self.assertEqual(train_v2.record_class(junk_a, f7), 'junk')
+
+    def test_g3_punctuation_takes_back_junk_extras(self):
+        ids, _, label_class = train_v2.label_maps(Path(__file__).with_name('math-vocab-g3.json'))
+        self.assertEqual(len(ids), 88)
+        for raw, label in [('?', '?'), (':', ':'), ('\\#', '#'), ('∼', '~'), ('$', '$'), ('*', '*')]:
+            row = {'label': '<unk>', 'class': 'junk', 'rawLabel': raw}
+            self.assertEqual(train_v2.record_class(row, label_class), label_class[label], raw)
+        # Still junk where the vocab lacks the symbol, and in older vocabularies.
+        self.assertEqual(train_v2.record_class({'label': '<unk>', 'class': 'junk', 'rawLabel': 'α'}, label_class), 'junk')
+        _, _, g2 = train_v2.label_maps(Path(__file__).with_name('math-vocab-g2.json'))
+        self.assertEqual(train_v2.record_class({'label': '<unk>', 'class': 'junk', 'rawLabel': '?'}, g2), 'junk')
+
+    def test_join_close_strokes_joins_short_lifts_only(self):
+        rng = train_v2.np.random.default_rng(0)
+        m = [[[0, 10], [0, 0], [5, 5]], [[5.5, 5], [10, 0], [10, 10]]]
+        self.assertEqual(len(train_v2.join_close_strokes(m, rng, p=1)), 1)
+        colon = [[[0, 0], [0, 1]], [[0, 10], [0, 11]]]
+        self.assertEqual(len(train_v2.join_close_strokes(colon, rng, p=1)), 2)
+        self.assertIs(train_v2.join_close_strokes(m, rng, p=0), m)
+
     def test_staging_class_order_requires_junk(self):
         vocab = json.loads(train_v2.VOCAB.read_text())
         vocab['classes'] = [entry for entry in vocab['classes'] if entry['id'] != 'junk']
@@ -165,6 +197,23 @@ class F4TrainingTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     train_v2._verify_checkpoint_sources({'sourceHashes': changed}, build,
                                                         train_v2.VOCAB)
+
+    def test_class_log_prior_caps_draws_and_neutralizes_junk(self):
+        targets = np.array([0] * 30 + [1] * 10 + [2] * 50)
+        capped = train_v2.class_log_prior(targets, ['a', 'b', 'c'], max_per_class=20)
+        self.assertTrue(np.allclose(capped, np.log([20 / 50, 10 / 50, 20 / 50])))
+        prior = train_v2.class_log_prior(targets, ['a', 'b', 'junk'], max_per_class=100)
+        self.assertAlmostEqual(prior[2], np.log(30 / 90))  # median, not junk's own 50/90
+        prior = train_v2.class_log_prior(targets, ['a', 'bar', 'c'], max_per_class=100)
+        self.assertAlmostEqual(prior[1], np.log(30 / 90))  # bar is held at the median too
+
+    def test_tail_angle_separates_straight_and_hooked_stems(self):
+        loop = np.array([[1, 1], [0, 0], [-1, 1], [0, 2], [1, 1]], dtype=float)
+        straight = np.array([[1, 1], [1, 3], [1, 5], [1, 7], [1, 9]], dtype=float)
+        hooked = np.array([[1, 1], [1, 3], [1, 5], [1, 7], [-1, 6]], dtype=float)  # curls back up-left
+        self.assertLess(train_v2.tail_angle([loop, straight]), 10)
+        self.assertGreater(train_v2.tail_angle([loop, hooked]), 90)
+        self.assertIsNone(train_v2.tail_angle([np.array([[0, 0]], dtype=float)]))
 
     def test_known_accuracy_counts_junk_guesses_as_wrong(self):
         class Predictor:

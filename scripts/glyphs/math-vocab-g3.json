@@ -1,0 +1,1518 @@
+{
+ "classes": [
+  {
+   "id": "bar",
+   "labels": [
+    "1",
+    "|",
+    "I"
+   ]
+  },
+  {
+   "id": "dot",
+   "labels": [
+    ".",
+    "·"
+   ]
+  },
+  {
+   "id": "glyph_u0021",
+   "labels": [
+    "!"
+   ]
+  },
+  {
+   "id": "glyph_u0022",
+   "labels": [
+    "\""
+   ]
+  },
+  {
+   "id": "glyph_u0023",
+   "labels": [
+    "#"
+   ]
+  },
+  {
+   "id": "glyph_u0024",
+   "labels": [
+    "$"
+   ]
+  },
+  {
+   "id": "glyph_u0025",
+   "labels": [
+    "%"
+   ]
+  },
+  {
+   "id": "glyph_u0026",
+   "labels": [
+    "&"
+   ]
+  },
+  {
+   "id": "glyph_u0028",
+   "labels": [
+    "("
+   ]
+  },
+  {
+   "id": "glyph_u0029",
+   "labels": [
+    ")"
+   ]
+  },
+  {
+   "id": "glyph_u002A",
+   "labels": [
+    "*"
+   ]
+  },
+  {
+   "id": "glyph_u002B",
+   "labels": [
+    "+"
+   ]
+  },
+  {
+   "id": "glyph_u002F",
+   "labels": [
+    "/"
+   ]
+  },
+  {
+   "id": "glyph_u0032",
+   "labels": [
+    "2"
+   ]
+  },
+  {
+   "id": "glyph_u0033",
+   "labels": [
+    "3"
+   ]
+  },
+  {
+   "id": "glyph_u0034",
+   "labels": [
+    "4"
+   ]
+  },
+  {
+   "id": "glyph_u0035",
+   "labels": [
+    "5"
+   ]
+  },
+  {
+   "id": "glyph_u0036",
+   "labels": [
+    "6"
+   ]
+  },
+  {
+   "id": "glyph_u0037",
+   "labels": [
+    "7"
+   ]
+  },
+  {
+   "id": "glyph_u0038",
+   "labels": [
+    "8"
+   ]
+  },
+  {
+   "id": "glyph_u0039",
+   "labels": [
+    "9"
+   ]
+  },
+  {
+   "id": "glyph_u003A",
+   "labels": [
+    ":"
+   ]
+  },
+  {
+   "id": "glyph_u003B",
+   "labels": [
+    ";"
+   ]
+  },
+  {
+   "id": "glyph_u003C",
+   "labels": [
+    "<"
+   ]
+  },
+  {
+   "id": "glyph_u003D",
+   "labels": [
+    "="
+   ]
+  },
+  {
+   "id": "glyph_u003E",
+   "labels": [
+    ">"
+   ]
+  },
+  {
+   "id": "glyph_u003F",
+   "labels": [
+    "?"
+   ]
+  },
+  {
+   "id": "glyph_u0040",
+   "labels": [
+    "@"
+   ]
+  },
+  {
+   "id": "glyph_u0041",
+   "labels": [
+    "A"
+   ]
+  },
+  {
+   "id": "glyph_u0042",
+   "labels": [
+    "B"
+   ]
+  },
+  {
+   "id": "glyph_u0044",
+   "labels": [
+    "D"
+   ]
+  },
+  {
+   "id": "glyph_u0045",
+   "labels": [
+    "E"
+   ]
+  },
+  {
+   "id": "glyph_u0046",
+   "labels": [
+    "F"
+   ]
+  },
+  {
+   "id": "glyph_u0047",
+   "labels": [
+    "G"
+   ]
+  },
+  {
+   "id": "glyph_u0048",
+   "labels": [
+    "H"
+   ]
+  },
+  {
+   "id": "glyph_u004C",
+   "labels": [
+    "L"
+   ]
+  },
+  {
+   "id": "glyph_u004D",
+   "labels": [
+    "M"
+   ]
+  },
+  {
+   "id": "glyph_u004E",
+   "labels": [
+    "N"
+   ]
+  },
+  {
+   "id": "glyph_u0051",
+   "labels": [
+    "Q"
+   ]
+  },
+  {
+   "id": "glyph_u0052",
+   "labels": [
+    "R"
+   ]
+  },
+  {
+   "id": "glyph_u0054",
+   "labels": [
+    "T"
+   ]
+  },
+  {
+   "id": "glyph_u005B",
+   "labels": [
+    "["
+   ]
+  },
+  {
+   "id": "glyph_u005D",
+   "labels": [
+    "]"
+   ]
+  },
+  {
+   "id": "glyph_u0061",
+   "labels": [
+    "a"
+   ]
+  },
+  {
+   "id": "glyph_u0062",
+   "labels": [
+    "b"
+   ]
+  },
+  {
+   "id": "glyph_u0063",
+   "labels": [
+    "c",
+    "C"
+   ]
+  },
+  {
+   "id": "glyph_u0064",
+   "labels": [
+    "d"
+   ]
+  },
+  {
+   "id": "glyph_u0065",
+   "labels": [
+    "e"
+   ]
+  },
+  {
+   "id": "glyph_u0066",
+   "labels": [
+    "f"
+   ]
+  },
+  {
+   "id": "glyph_u0067",
+   "labels": [
+    "g"
+   ]
+  },
+  {
+   "id": "glyph_u0068",
+   "labels": [
+    "h"
+   ]
+  },
+  {
+   "id": "glyph_u0069",
+   "labels": [
+    "i"
+   ]
+  },
+  {
+   "id": "glyph_u006A",
+   "labels": [
+    "j",
+    "J"
+   ]
+  },
+  {
+   "id": "glyph_u006B",
+   "labels": [
+    "k",
+    "K"
+   ]
+  },
+  {
+   "id": "glyph_u006C",
+   "labels": [
+    "l"
+   ]
+  },
+  {
+   "id": "glyph_u006D",
+   "labels": [
+    "m"
+   ]
+  },
+  {
+   "id": "glyph_u006E",
+   "labels": [
+    "n"
+   ]
+  },
+  {
+   "id": "glyph_u0070",
+   "labels": [
+    "p",
+    "P"
+   ]
+  },
+  {
+   "id": "glyph_u0071",
+   "labels": [
+    "q"
+   ]
+  },
+  {
+   "id": "glyph_u0072",
+   "labels": [
+    "r"
+   ]
+  },
+  {
+   "id": "glyph_u0073",
+   "labels": [
+    "s",
+    "S"
+   ]
+  },
+  {
+   "id": "glyph_u0074",
+   "labels": [
+    "t"
+   ]
+  },
+  {
+   "id": "glyph_u0075",
+   "labels": [
+    "u",
+    "U"
+   ]
+  },
+  {
+   "id": "glyph_u0076",
+   "labels": [
+    "v",
+    "V"
+   ]
+  },
+  {
+   "id": "glyph_u0077",
+   "labels": [
+    "w",
+    "W"
+   ]
+  },
+  {
+   "id": "glyph_u0078",
+   "labels": [
+    "x",
+    "X"
+   ]
+  },
+  {
+   "id": "glyph_u0079",
+   "labels": [
+    "y",
+    "Y"
+   ]
+  },
+  {
+   "id": "glyph_u007A",
+   "labels": [
+    "z",
+    "Z"
+   ]
+  },
+  {
+   "id": "glyph_u007B",
+   "labels": [
+    "{"
+   ]
+  },
+  {
+   "id": "glyph_u007D",
+   "labels": [
+    "}"
+   ]
+  },
+  {
+   "id": "glyph_u007E",
+   "labels": [
+    "~"
+   ]
+  },
+  {
+   "id": "glyph_u00B1",
+   "labels": [
+    "±"
+   ]
+  },
+  {
+   "id": "glyph_u00F7",
+   "labels": [
+    "÷"
+   ]
+  },
+  {
+   "id": "glyph_u0394",
+   "labels": [
+    "Δ"
+   ]
+  },
+  {
+   "id": "glyph_u03B8",
+   "labels": [
+    "θ"
+   ]
+  },
+  {
+   "id": "glyph_u03C0",
+   "labels": [
+    "π"
+   ]
+  },
+  {
+   "id": "glyph_u2192",
+   "labels": [
+    "→"
+   ]
+  },
+  {
+   "id": "glyph_u2211",
+   "labels": [
+    "∑"
+   ]
+  },
+  {
+   "id": "glyph_u2212",
+   "labels": [
+    "−"
+   ]
+  },
+  {
+   "id": "glyph_u221A",
+   "labels": [
+    "√"
+   ]
+  },
+  {
+   "id": "glyph_u221E",
+   "labels": [
+    "∞"
+   ]
+  },
+  {
+   "id": "glyph_u222B",
+   "labels": [
+    "∫"
+   ]
+  },
+  {
+   "id": "glyph_u2260",
+   "labels": [
+    "≠"
+   ]
+  },
+  {
+   "id": "glyph_u2264",
+   "labels": [
+    "≤"
+   ]
+  },
+  {
+   "id": "glyph_u2265",
+   "labels": [
+    "≥"
+   ]
+  },
+  {
+   "id": "junk",
+   "labels": [
+    "<unk>"
+   ]
+  },
+  {
+   "id": "ring",
+   "labels": [
+    "0",
+    "o",
+    "°",
+    "O"
+   ]
+  },
+  {
+   "id": "tick",
+   "labels": [
+    ",",
+    "′"
+   ]
+  }
+ ],
+ "labels": [
+  {
+   "class": "ring",
+   "hershey": "0",
+   "kind": "digit",
+   "label": "0",
+   "latex": [
+    "0"
+   ]
+  },
+  {
+   "class": "bar",
+   "hershey": "1",
+   "kind": "digit",
+   "label": "1",
+   "latex": [
+    "1"
+   ]
+  },
+  {
+   "class": "glyph_u0032",
+   "hershey": "2",
+   "kind": "digit",
+   "label": "2",
+   "latex": [
+    "2"
+   ]
+  },
+  {
+   "class": "glyph_u0033",
+   "hershey": "3",
+   "kind": "digit",
+   "label": "3",
+   "latex": [
+    "3"
+   ]
+  },
+  {
+   "class": "glyph_u0034",
+   "hershey": "4",
+   "kind": "digit",
+   "label": "4",
+   "latex": [
+    "4"
+   ]
+  },
+  {
+   "class": "glyph_u0035",
+   "hershey": "5",
+   "kind": "digit",
+   "label": "5",
+   "latex": [
+    "5"
+   ]
+  },
+  {
+   "class": "glyph_u0036",
+   "hershey": "6",
+   "kind": "digit",
+   "label": "6",
+   "latex": [
+    "6"
+   ]
+  },
+  {
+   "class": "glyph_u0037",
+   "hershey": "7",
+   "kind": "digit",
+   "label": "7",
+   "latex": [
+    "7"
+   ]
+  },
+  {
+   "class": "glyph_u0038",
+   "hershey": "8",
+   "kind": "digit",
+   "label": "8",
+   "latex": [
+    "8"
+   ]
+  },
+  {
+   "class": "glyph_u0039",
+   "hershey": "9",
+   "kind": "digit",
+   "label": "9",
+   "latex": [
+    "9"
+   ]
+  },
+  {
+   "class": "glyph_u0061",
+   "hershey": "a",
+   "kind": "lower",
+   "label": "a",
+   "latex": [
+    "a"
+   ]
+  },
+  {
+   "class": "glyph_u0062",
+   "hershey": "b",
+   "kind": "lower",
+   "label": "b",
+   "latex": [
+    "b"
+   ]
+  },
+  {
+   "class": "glyph_u0063",
+   "hershey": "c",
+   "kind": "lower",
+   "label": "c",
+   "latex": [
+    "c"
+   ]
+  },
+  {
+   "class": "glyph_u0064",
+   "hershey": "d",
+   "kind": "lower",
+   "label": "d",
+   "latex": [
+    "d"
+   ]
+  },
+  {
+   "class": "glyph_u0065",
+   "hershey": "e",
+   "kind": "lower",
+   "label": "e",
+   "latex": [
+    "e"
+   ]
+  },
+  {
+   "class": "glyph_u0066",
+   "hershey": "f",
+   "kind": "lower",
+   "label": "f",
+   "latex": [
+    "f"
+   ]
+  },
+  {
+   "class": "glyph_u0067",
+   "hershey": "g",
+   "kind": "lower",
+   "label": "g",
+   "latex": [
+    "g"
+   ]
+  },
+  {
+   "class": "glyph_u0068",
+   "hershey": "h",
+   "kind": "lower",
+   "label": "h",
+   "latex": [
+    "h"
+   ]
+  },
+  {
+   "class": "glyph_u0069",
+   "hershey": "i",
+   "kind": "lower",
+   "label": "i",
+   "latex": [
+    "i"
+   ]
+  },
+  {
+   "class": "glyph_u006A",
+   "hershey": "j",
+   "kind": "lower",
+   "label": "j",
+   "latex": [
+    "j"
+   ]
+  },
+  {
+   "class": "glyph_u006B",
+   "hershey": "k",
+   "kind": "lower",
+   "label": "k",
+   "latex": [
+    "k"
+   ]
+  },
+  {
+   "class": "glyph_u006C",
+   "hershey": "l",
+   "kind": "lower",
+   "label": "l",
+   "latex": [
+    "l"
+   ]
+  },
+  {
+   "class": "glyph_u006D",
+   "hershey": "m",
+   "kind": "lower",
+   "label": "m",
+   "latex": [
+    "m"
+   ]
+  },
+  {
+   "class": "glyph_u006E",
+   "hershey": "n",
+   "kind": "lower",
+   "label": "n",
+   "latex": [
+    "n"
+   ]
+  },
+  {
+   "class": "ring",
+   "hershey": "o",
+   "kind": "lower",
+   "label": "o",
+   "latex": [
+    "o"
+   ]
+  },
+  {
+   "class": "glyph_u0070",
+   "hershey": "p",
+   "kind": "lower",
+   "label": "p",
+   "latex": [
+    "p"
+   ]
+  },
+  {
+   "class": "glyph_u0071",
+   "hershey": "q",
+   "kind": "lower",
+   "label": "q",
+   "latex": [
+    "q"
+   ]
+  },
+  {
+   "class": "glyph_u0072",
+   "hershey": "r",
+   "kind": "lower",
+   "label": "r",
+   "latex": [
+    "r"
+   ]
+  },
+  {
+   "class": "glyph_u0073",
+   "hershey": "s",
+   "kind": "lower",
+   "label": "s",
+   "latex": [
+    "s"
+   ]
+  },
+  {
+   "class": "glyph_u0074",
+   "hershey": "t",
+   "kind": "lower",
+   "label": "t",
+   "latex": [
+    "t"
+   ]
+  },
+  {
+   "class": "glyph_u0075",
+   "hershey": "u",
+   "kind": "lower",
+   "label": "u",
+   "latex": [
+    "u"
+   ]
+  },
+  {
+   "class": "glyph_u0076",
+   "hershey": "v",
+   "kind": "lower",
+   "label": "v",
+   "latex": [
+    "v"
+   ]
+  },
+  {
+   "class": "glyph_u0077",
+   "hershey": "w",
+   "kind": "lower",
+   "label": "w",
+   "latex": [
+    "w"
+   ]
+  },
+  {
+   "class": "glyph_u0078",
+   "hershey": "x",
+   "kind": "lower",
+   "label": "x",
+   "latex": [
+    "x"
+   ]
+  },
+  {
+   "class": "glyph_u0079",
+   "hershey": "y",
+   "kind": "lower",
+   "label": "y",
+   "latex": [
+    "y"
+   ]
+  },
+  {
+   "class": "glyph_u007A",
+   "hershey": "z",
+   "kind": "lower",
+   "label": "z",
+   "latex": [
+    "z"
+   ]
+  },
+  {
+   "class": "glyph_u002B",
+   "hershey": "+",
+   "kind": "operator",
+   "label": "+",
+   "latex": [
+    "+"
+   ]
+  },
+  {
+   "class": "glyph_u2212",
+   "hershey": "−",
+   "kind": "operator",
+   "label": "−",
+   "latex": [
+    "-"
+   ]
+  },
+  {
+   "class": "dot",
+   "hershey": "·",
+   "kind": "raised",
+   "label": "·",
+   "latex": [
+    "\\cdot",
+    "\\times"
+   ]
+  },
+  {
+   "class": "glyph_u00F7",
+   "hershey": "÷",
+   "kind": "operator",
+   "label": "÷",
+   "latex": [
+    "\\div"
+   ]
+  },
+  {
+   "class": "glyph_u003D",
+   "hershey": "=",
+   "kind": "operator",
+   "label": "=",
+   "latex": [
+    "="
+   ]
+  },
+  {
+   "class": "glyph_u2260",
+   "hershey": "≠",
+   "kind": "operator",
+   "label": "≠",
+   "latex": [
+    "\\neq",
+    "\\ne"
+   ]
+  },
+  {
+   "class": "glyph_u003C",
+   "hershey": "<",
+   "kind": "operator",
+   "label": "<",
+   "latex": [
+    "<"
+   ]
+  },
+  {
+   "class": "glyph_u003E",
+   "hershey": ">",
+   "kind": "operator",
+   "label": ">",
+   "latex": [
+    ">"
+   ]
+  },
+  {
+   "class": "glyph_u2264",
+   "hershey": "≤",
+   "kind": "operator",
+   "label": "≤",
+   "latex": [
+    "\\le",
+    "\\leq"
+   ]
+  },
+  {
+   "class": "glyph_u2265",
+   "hershey": "≥",
+   "kind": "operator",
+   "label": "≥",
+   "latex": [
+    "\\ge",
+    "\\geq"
+   ]
+  },
+  {
+   "class": "glyph_u00B1",
+   "hershey": "±",
+   "kind": "operator",
+   "label": "±",
+   "latex": [
+    "\\pm"
+   ]
+  },
+  {
+   "class": "glyph_u002F",
+   "hershey": "/",
+   "kind": "operator",
+   "label": "/",
+   "latex": [
+    "/"
+   ]
+  },
+  {
+   "class": "glyph_u0021",
+   "hershey": "!",
+   "kind": "operator",
+   "label": "!",
+   "latex": [
+    "!"
+   ]
+  },
+  {
+   "class": "glyph_u0028",
+   "hershey": "(",
+   "kind": "delim",
+   "label": "(",
+   "latex": [
+    "("
+   ]
+  },
+  {
+   "class": "glyph_u0029",
+   "hershey": ")",
+   "kind": "delim",
+   "label": ")",
+   "latex": [
+    ")"
+   ]
+  },
+  {
+   "class": "glyph_u005B",
+   "hershey": "[",
+   "kind": "delim",
+   "label": "[",
+   "latex": [
+    "["
+   ]
+  },
+  {
+   "class": "glyph_u005D",
+   "hershey": "]",
+   "kind": "delim",
+   "label": "]",
+   "latex": [
+    "]"
+   ]
+  },
+  {
+   "class": "glyph_u007B",
+   "hershey": "{",
+   "kind": "delim",
+   "label": "{",
+   "latex": [
+    "\\{"
+   ]
+  },
+  {
+   "class": "glyph_u007D",
+   "hershey": "}",
+   "kind": "delim",
+   "label": "}",
+   "latex": [
+    "\\}"
+   ]
+  },
+  {
+   "class": "bar",
+   "hershey": "|",
+   "kind": "delim",
+   "label": "|",
+   "latex": [
+    "\\|",
+    "\\vert",
+    "\\mid",
+    "\\lvert",
+    "\\rvert"
+   ]
+  },
+  {
+   "class": "dot",
+   "hershey": ".",
+   "kind": "low",
+   "label": ".",
+   "latex": [
+    "."
+   ]
+  },
+  {
+   "class": "tick",
+   "hershey": ",",
+   "kind": "low",
+   "label": ",",
+   "latex": [
+    ","
+   ]
+  },
+  {
+   "class": "tick",
+   "hershey": "′",
+   "kind": "raised",
+   "label": "′",
+   "latex": [
+    "'",
+    "\\prime"
+   ]
+  },
+  {
+   "class": "glyph_u221A",
+   "hershey": "√",
+   "kind": "calc",
+   "label": "√",
+   "latex": [
+    "\\sqrt"
+   ]
+  },
+  {
+   "class": "glyph_u222B",
+   "hershey": "∫",
+   "kind": "calc",
+   "label": "∫",
+   "latex": [
+    "\\int"
+   ]
+  },
+  {
+   "class": "glyph_u2211",
+   "hershey": "∑",
+   "kind": "calc",
+   "label": "∑",
+   "latex": [
+    "\\sum"
+   ]
+  },
+  {
+   "class": "glyph_u03C0",
+   "hershey": "π",
+   "kind": "calc",
+   "label": "π",
+   "latex": [
+    "\\pi"
+   ]
+  },
+  {
+   "class": "glyph_u03B8",
+   "hershey": "θ",
+   "kind": "calc",
+   "label": "θ",
+   "latex": [
+    "\\theta"
+   ]
+  },
+  {
+   "class": "glyph_u0394",
+   "hershey": "Δ",
+   "kind": "calc",
+   "label": "Δ",
+   "latex": [
+    "\\Delta"
+   ]
+  },
+  {
+   "class": "glyph_u221E",
+   "hershey": "∞",
+   "kind": "calc",
+   "label": "∞",
+   "latex": [
+    "\\infty"
+   ]
+  },
+  {
+   "class": "glyph_u2192",
+   "hershey": "→",
+   "kind": "calc",
+   "label": "→",
+   "latex": [
+    "\\to",
+    "\\rightarrow"
+   ]
+  },
+  {
+   "class": "ring",
+   "hershey": "°",
+   "kind": "calc",
+   "label": "°",
+   "latex": [
+    "\\circ"
+   ]
+  },
+  {
+   "class": "junk",
+   "hershey": "",
+   "kind": "junk",
+   "label": "<unk>",
+   "latex": []
+  },
+  {
+   "class": "glyph_u0041",
+   "hershey": "A",
+   "kind": "upper",
+   "label": "A",
+   "latex": [
+    "A"
+   ]
+  },
+  {
+   "class": "glyph_u0042",
+   "hershey": "B",
+   "kind": "upper",
+   "label": "B",
+   "latex": [
+    "B"
+   ]
+  },
+  {
+   "class": "glyph_u0044",
+   "hershey": "D",
+   "kind": "upper",
+   "label": "D",
+   "latex": [
+    "D"
+   ]
+  },
+  {
+   "class": "glyph_u0045",
+   "hershey": "E",
+   "kind": "upper",
+   "label": "E",
+   "latex": [
+    "E"
+   ]
+  },
+  {
+   "class": "glyph_u0046",
+   "hershey": "F",
+   "kind": "upper",
+   "label": "F",
+   "latex": [
+    "F"
+   ]
+  },
+  {
+   "class": "glyph_u0047",
+   "hershey": "G",
+   "kind": "upper",
+   "label": "G",
+   "latex": [
+    "G"
+   ]
+  },
+  {
+   "class": "glyph_u0048",
+   "hershey": "H",
+   "kind": "upper",
+   "label": "H",
+   "latex": [
+    "H"
+   ]
+  },
+  {
+   "class": "glyph_u006A",
+   "hershey": "J",
+   "kind": "upper",
+   "label": "J",
+   "latex": [
+    "J"
+   ]
+  },
+  {
+   "class": "glyph_u004C",
+   "hershey": "L",
+   "kind": "upper",
+   "label": "L",
+   "latex": [
+    "L"
+   ]
+  },
+  {
+   "class": "glyph_u004D",
+   "hershey": "M",
+   "kind": "upper",
+   "label": "M",
+   "latex": [
+    "M"
+   ]
+  },
+  {
+   "class": "glyph_u004E",
+   "hershey": "N",
+   "kind": "upper",
+   "label": "N",
+   "latex": [
+    "N"
+   ]
+  },
+  {
+   "class": "glyph_u0051",
+   "hershey": "Q",
+   "kind": "upper",
+   "label": "Q",
+   "latex": [
+    "Q"
+   ]
+  },
+  {
+   "class": "glyph_u0052",
+   "hershey": "R",
+   "kind": "upper",
+   "label": "R",
+   "latex": [
+    "R"
+   ]
+  },
+  {
+   "class": "glyph_u0054",
+   "hershey": "T",
+   "kind": "upper",
+   "label": "T",
+   "latex": [
+    "T"
+   ]
+  },
+  {
+   "class": "glyph_u0079",
+   "hershey": "Y",
+   "kind": "upper",
+   "label": "Y",
+   "latex": [
+    "Y"
+   ]
+  },
+  {
+   "class": "glyph_u0063",
+   "hershey": "C",
+   "kind": "upper",
+   "label": "C",
+   "latex": [
+    "C"
+   ]
+  },
+  {
+   "class": "glyph_u006B",
+   "hershey": "K",
+   "kind": "upper",
+   "label": "K",
+   "latex": [
+    "K"
+   ]
+  },
+  {
+   "class": "glyph_u0070",
+   "hershey": "P",
+   "kind": "upper",
+   "label": "P",
+   "latex": [
+    "P"
+   ]
+  },
+  {
+   "class": "glyph_u0073",
+   "hershey": "S",
+   "kind": "upper",
+   "label": "S",
+   "latex": [
+    "S"
+   ]
+  },
+  {
+   "class": "glyph_u0075",
+   "hershey": "U",
+   "kind": "upper",
+   "label": "U",
+   "latex": [
+    "U"
+   ]
+  },
+  {
+   "class": "glyph_u0076",
+   "hershey": "V",
+   "kind": "upper",
+   "label": "V",
+   "latex": [
+    "V"
+   ]
+  },
+  {
+   "class": "glyph_u0077",
+   "hershey": "W",
+   "kind": "upper",
+   "label": "W",
+   "latex": [
+    "W"
+   ]
+  },
+  {
+   "class": "glyph_u0078",
+   "hershey": "X",
+   "kind": "upper",
+   "label": "X",
+   "latex": [
+    "X"
+   ]
+  },
+  {
+   "class": "glyph_u007A",
+   "hershey": "Z",
+   "kind": "upper",
+   "label": "Z",
+   "latex": [
+    "Z"
+   ]
+  },
+  {
+   "class": "ring",
+   "hershey": "O",
+   "kind": "upper",
+   "label": "O",
+   "latex": [
+    "O"
+   ]
+  },
+  {
+   "class": "bar",
+   "hershey": "I",
+   "kind": "upper",
+   "label": "I",
+   "latex": [
+    "I"
+   ]
+  },
+  {
+   "class": "glyph_u003F",
+   "hershey": "?",
+   "kind": "punct",
+   "label": "?",
+   "latex": [
+    "?"
+   ]
+  },
+  {
+   "class": "glyph_u003A",
+   "hershey": ":",
+   "kind": "punct",
+   "label": ":",
+   "latex": [
+    ":",
+    "\\colon"
+   ]
+  },
+  {
+   "class": "glyph_u003B",
+   "hershey": ";",
+   "kind": "punct",
+   "label": ";",
+   "latex": [
+    ";"
+   ]
+  },
+  {
+   "class": "glyph_u0022",
+   "hershey": "\"",
+   "kind": "punct",
+   "label": "\"",
+   "latex": [
+    "\""
+   ]
+  },
+  {
+   "class": "glyph_u0040",
+   "hershey": "@",
+   "kind": "symbol",
+   "label": "@",
+   "latex": [
+    "@"
+   ]
+  },
+  {
+   "class": "glyph_u0023",
+   "hershey": "#",
+   "kind": "symbol",
+   "label": "#",
+   "latex": [
+    "\\#"
+   ]
+  },
+  {
+   "class": "glyph_u0026",
+   "hershey": "&",
+   "kind": "symbol",
+   "label": "&",
+   "latex": [
+    "\\&"
+   ]
+  },
+  {
+   "class": "glyph_u0025",
+   "hershey": "%",
+   "kind": "symbol",
+   "label": "%",
+   "latex": [
+    "\\%"
+   ]
+  },
+  {
+   "class": "glyph_u0024",
+   "hershey": "$",
+   "kind": "symbol",
+   "label": "$",
+   "latex": [
+    "\\$"
+   ]
+  },
+  {
+   "class": "glyph_u002A",
+   "hershey": "*",
+   "kind": "operator",
+   "label": "*",
+   "latex": [
+    "*",
+    "\\ast"
+   ]
+  },
+  {
+   "class": "glyph_u007E",
+   "hershey": "~",
+   "kind": "operator",
+   "label": "~",
+   "latex": [
+    "\\sim",
+    "~"
+   ]
+  }
+ ],
+ "version": 2
+}

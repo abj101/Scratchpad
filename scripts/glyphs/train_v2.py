@@ -161,7 +161,52 @@ def vectorized_raster(strokes: list[np.ndarray]) -> np.ndarray:
     return pixels
 
 
+# Outline fonts trace each line twice or more (an H in up to 27 strokes); handwriting doesn't.
+SYNTH_OUTLINE_FAMILIES = {'Hershey Complex Italic', 'Hershey Complex Italic Bold', 'Hershey Complex Roman',
+                          'Hershey Greek Complex', 'Hershey Script Complex'}
+SYNTH_MAX_STROKES = 6
+SYNTH_JOIN_P = .5
+SYNTH_JOIN_GAP = .35
+# Written in one stroke by nearly everyone, however the font draws them.
+SYNTH_ONE_STROKE = {'@': .8}
+
+
+def join_close_strokes(strokes: list, rng: np.random.Generator, p: float = SYNTH_JOIN_P,
+                       gap: float = SYNTH_JOIN_GAP) -> list:
+    """With probability p, run the pen through short lifts: a stroke whose start is within
+    gap x glyph size of the previous stroke's end continues it, as when M, N or @ is written
+    without lifting the pen. Far gaps (the dots of : or ") stay lifts."""
+    if len(strokes) < 2 or rng.random() >= p:
+        return strokes
+    points = [point for stroke in strokes for point in stroke]
+    xs, ys = [pt[0] for pt in points], [pt[1] for pt in points]
+    limit = gap * max(max(xs) - min(xs), max(ys) - min(ys), 1e-9)
+    joined = [list(strokes[0])]
+    for stroke in strokes[1:]:
+        end, start = joined[-1][-1], stroke[0]
+        if ((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2) ** .5 <= limit:
+            joined[-1].extend(stroke)
+        else:
+            joined.append(list(stroke))
+    return joined
+
+
+RAW_ALIASES = {'\\#': '#', '\\%': '%', '\\&': '&', '\\$': '$', '\\ast': '*', '\\sim': '~', '∼': '~',
+               '\\colon': ':'}
+SYNTH_ALIASES = {'-': '−', "'": '′', '×': 'x', '∼': '~'}
+
+
 def record_class(row: dict, label_to_class: dict[str, str]) -> str | None:
+    # Extras keep the source's capital in rawLabel (stored as junk or case-folded); vocabularies
+    # with capitals take it back.
+    raw = str(row.get('rawLabel', '')).strip()
+    raw = raw if raw == '$' else raw.strip('$').strip()
+    if len(raw) == 1 and 'A' <= raw <= 'Z' and raw in label_to_class:
+        return label_to_class[raw]
+    # G3 punctuation and symbols: extras stored them as junk; take them back when the vocab has them.
+    raw = RAW_ALIASES.get(raw, raw)
+    if row.get('class') == 'junk' and raw in label_to_class:
+        return label_to_class[raw]
     label = row.get('label')
     class_id = row.get('class') or label_to_class.get(label)
     if class_id is None:
@@ -176,7 +221,9 @@ def record_class(row: dict, label_to_class: dict[str, str]) -> str | None:
 
 def source_groups(build_dir: Path, include_harvest: bool = False, include_extras: bool = False,
                   include_harvest_ql: bool = False,
-                  include_harvest_brace: bool = False) -> dict[str, list[Path]]:
+                  include_harvest_brace: bool = False,
+                  include_harvest_punct: bool = False,
+                  include_uji: bool = False) -> dict[str, list[Path]]:
     datasets = build_dir / 'datasets'
     groups = {
         'train': [datasets / 'mw-symbols-train.jsonl.gz', datasets / 'crohme-train.jsonl.gz',
@@ -198,6 +245,15 @@ def source_groups(build_dir: Path, include_harvest: bool = False, include_extras
     if include_harvest_brace:
         for split in groups:
             groups[split].append(datasets / f'mw-harvest-brace-{split}.jsonl.gz')
+    if include_harvest_punct:
+        for split in groups:
+            groups[split].append(datasets / f'mw-harvest-punct-{split}.jsonl.gz')
+    if include_uji:
+        for split in groups:
+            groups[split].append(datasets / f'uji-{split}.jsonl.gz')
+            groups[split].append(datasets / f'uji-merge-{split}.jsonl.gz')
+            # Segmentation junk rides with UJI: CROHME neighbours too close to cut, and symbol + /.
+            groups[split].append(datasets / f'crohme-merge-{split}.jsonl.gz')
     return groups
 
 
@@ -258,7 +314,8 @@ def prepare(args: argparse.Namespace) -> None:
     build_dir, out = Path(args.build_dir), Path(args.output)
     ids, class_index, label_to_class = label_maps(args.vocab)
     groups = source_groups(build_dir, args.include_harvest, args.include_extras,
-                           args.include_harvest_ql, args.include_harvest_brace)
+                           args.include_harvest_ql, args.include_harvest_brace,
+                           getattr(args, 'include_harvest_punct', False), getattr(args, 'include_uji', False))
     missing = [str(path) for paths in groups.values() for path in paths if not path.is_file()]
     synthetic_path = build_dir / 'glyph-synth/synthetic.jsonl'
     if missing or not synthetic_path.is_file():
@@ -278,11 +335,12 @@ def prepare(args: argparse.Namespace) -> None:
 
     # Sample the existing synthetic pool with replacement to reach each 2000-record floor.
     reservoirs: dict[str, list[str]] = {class_id: [] for class_id in ids if shortage[class_id]}
+    outline: dict[str, list[str]] = {class_id: [] for class_id in reservoirs}
     rng = np.random.default_rng(SEED)
     with synthetic_path.open(encoding='utf-8') as stream:
         for line in stream:
             row = json.loads(line)
-            label = {'-': '−', "'": '′', '×': 'x'}.get(row.get('label'), row.get('label'))
+            label = SYNTH_ALIASES.get(row.get('label'), row.get('label'))
             class_id = label_to_class.get(label)
             if class_id not in reservoirs:
                 continue
@@ -290,15 +348,23 @@ def prepare(args: argparse.Namespace) -> None:
                 raise ValueError(f'unapproved synthetic license: {row.get("source_license")}')
             if str(row.get('writer', '')).casefold() == 'ayush' or row.get('split') == 'test':
                 raise ValueError('held-out capture cannot enter training')
-            reservoirs[class_id].append(line)
+            handwriting_like = (row.get('source_family') not in SYNTH_OUTLINE_FAMILIES
+                                and len(row.get('strokes', [])) <= SYNTH_MAX_STROKES)
+            (reservoirs if handwriting_like else outline)[class_id].append(line)
     for class_id, pool in reservoirs.items():
+        pool.extend(() if pool else outline[class_id])  # outline glyphs only where nothing else exists
         if shortage[class_id] and not pool:
             raise ValueError(f'no synthetic samples available for class {class_id}')
         pool[:] = [pool[int(index)] for index in rng.integers(len(pool), size=shortage[class_id])]
+        pool[:] = [json.dumps({**row, 'strokes': join_close_strokes(
+                       row['strokes'], rng, *((SYNTH_ONE_STROKE[row['label']], float('inf'))
+                                              if row.get('label') in SYNTH_ONE_STROKE else ()))},
+                       ensure_ascii=False)
+                   for row in map(json.loads, pool)]
     for rows in reservoirs.values():
         for line in rows:
             row = json.loads(line)
-            row['label'] = {'-': '−', "'": '′', '×': 'x'}.get(row.get('label'), row.get('label'))
+            row['label'] = SYNTH_ALIASES.get(row.get('label'), row.get('label'))
             paths = stroke_points(row.get('strokes', []))
             point_counts['train'] += sum(len(points) for points in paths)
             stroke_counts['train'] += len(paths)
@@ -353,7 +419,7 @@ def prepare(args: argparse.Namespace) -> None:
     for class_id in ids:
         for line in reservoirs.get(class_id, ()):
             row = json.loads(line)
-            row['label'] = {'-': '−', "'": '′', '×': 'x'}.get(row.get('label'), row.get('label'))
+            row['label'] = SYNTH_ALIASES.get(row.get('label'), row.get('label'))
             row['class'] = label_to_class[row['label']]
             add('train', row)
     for split in caches:
@@ -371,6 +437,8 @@ def prepare(args: argparse.Namespace) -> None:
         'includeExtras': args.include_extras,
         'includeHarvestQL': args.include_harvest_ql,
         'includeHarvestBrace': args.include_harvest_brace,
+        'includeHarvestPunct': getattr(args, 'include_harvest_punct', False),
+        'includeUJI': getattr(args, 'include_uji', False),
         'cache_shapes': {split: offsets[split] for split in offsets},
         'counts': {split: dict(counts) for split, counts in actual_counts.items()},
         'sources': {str(path): digest(path) for paths in groups.values() for path in paths},
@@ -379,7 +447,7 @@ def prepare(args: argparse.Namespace) -> None:
         'sequence_sha256': digest(Path(__file__).with_name('sequence.py')),
         'train_script_sha256': digest(Path(__file__)),
         'top_up': {class_id: shortage[class_id] for class_id in ids if shortage[class_id]},
-        'pool_policy': 'MW symbols train; CROHME Train.zip formulas split by writer plus isolated train symbols; HWRT legacy writer split; optional MW harvest and extras train/valid; synthetic top-up (except junk) only to 2000 real+SY per class',
+        'pool_policy': 'MW symbols train; CROHME Train.zip formulas split by writer plus isolated train symbols; HWRT legacy writer split; optional MW harvest and extras train/valid; synthetic top-up (except junk) only to 2000 real+SY per class, from single-line fonts with at most 6 strokes (outline fonts only where nothing else exists), half with short pen lifts joined; optional UJI Pen Characters v2 (CC BY 4.0) trn writers train, tst writers validate, plus same-writer letter pairs and CROHME neighbours (and symbol + /) too close to split as junk',
     }
     write_json(out / 'prepare.json', cache_meta)
     print(json.dumps({'train_records': offsets['train'], 'valid_records': offsets['valid'],
@@ -528,9 +596,10 @@ def epoch_sample_indices(targets: np.ndarray, class_count: int, epoch: int,
 
 def _source_hashes(build_dir: Path, vocab: Path, include_harvest: bool = False,
                    include_extras: bool = False, include_harvest_ql: bool = False,
-                   include_harvest_brace: bool = False) -> dict[str, str]:
+                   include_harvest_brace: bool = False,
+                   include_harvest_punct: bool = False, include_uji: bool = False) -> dict[str, str]:
     groups = source_groups(build_dir, include_harvest, include_extras, include_harvest_ql,
-                           include_harvest_brace)
+                           include_harvest_brace, include_harvest_punct, include_uji)
     result = {str(path): digest(path) for paths in groups.values() for path in paths}
     synthetic = build_dir / 'glyph-synth/synthetic.jsonl'
     result[str(synthetic)] = digest(synthetic)
@@ -544,15 +613,18 @@ def _source_hashes(build_dir: Path, vocab: Path, include_harvest: bool = False,
 def _verify_checkpoint_sources(saved: dict, build_dir: Path, vocab: Path) -> None:
     # Reporting/exporting can change independently of the frozen training script.
     # Keep that original hash in the report; still reject any changed model inputs.
-    training = saved.get('sourceHashes', {})
-    include_harvest = any(Path(key).name == 'mw-harvest-train.jsonl.gz' for key in training)
-    include_extras = any(Path(key).name == 'mw-symbols-extra-train.jsonl.gz' for key in training)
-    include_harvest_ql = any(Path(key).name == 'mw-harvest-ql-train.jsonl.gz' for key in training)
-    include_harvest_brace = any(Path(key).name == 'mw-harvest-brace-train.jsonl.gz' for key in training)
-    current = _source_hashes(build_dir, vocab, include_harvest, include_extras, include_harvest_ql,
-                             include_harvest_brace)
-    if ({key: value for key, value in training.items() if key != 'train_script_sha256'}
-            != {key: value for key, value in current.items() if key != 'train_script_sha256'}):
+    # Compare by file name: checkpoints trained on another machine (the Windows GPU) record its paths.
+    def by_name(hashes: dict) -> dict:
+        return {key.replace('\\', '/').rsplit('/', 1)[-1]: value for key, value in hashes.items()
+                if key != 'train_script_sha256'}
+    training = by_name(saved.get('sourceHashes', {}))
+    current = _source_hashes(build_dir, vocab, 'mw-harvest-train.jsonl.gz' in training,
+                             'mw-symbols-extra-train.jsonl.gz' in training,
+                             'mw-harvest-ql-train.jsonl.gz' in training,
+                             'mw-harvest-brace-train.jsonl.gz' in training,
+                             'mw-harvest-punct-train.jsonl.gz' in training,
+                             'uji-train.jsonl.gz' in training)
+    if training != by_name(current):
         raise ValueError('checkpoint source lineage no longer matches training inputs')
 
 
@@ -566,7 +638,8 @@ def _verify_cache(args: argparse.Namespace) -> tuple[dict, list[str]]:
         raise ValueError('prepared cache seed or math vocabulary changed')
     current = _source_hashes(Path(args.build_dir), args.vocab, info.get('includeHarvest', False),
                              info.get('includeExtras', False), info.get('includeHarvestQL', False),
-                             info.get('includeHarvestBrace', False))
+                             info.get('includeHarvestBrace', False), info.get('includeHarvestPunct', False),
+                             info.get('includeUJI', False))
     expected = {key: value for key, value in current.items()
                 if key not in ('mathVocabSHA256', 'raster_sha256', 'sequence_sha256', 'train_script_sha256')}
     saved = {**info.get('sources', {}), str(Path(args.build_dir) / 'glyph-synth/synthetic.jsonl'): info.get('synthetic')}
@@ -713,7 +786,7 @@ def train(args: argparse.Namespace) -> None:
     if args.include_extras and not info.get('includeExtras', False):
         raise ValueError('--include-extras requires a cache prepared with --include-extras')
     out = Path(args.output)
-    targets = np.load(_cache_paths(out, 'train')['targets'], mmap_mode='r')
+    targets = sampling_targets(out, ids, args.drop_curved_nine)
     model = MathGlyphNet(len(ids)).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
@@ -721,16 +794,21 @@ def train(args: argparse.Namespace) -> None:
     history, best, best_epoch = [], -1.0, None
     lineage = _source_hashes(Path(args.build_dir), args.vocab, info.get('includeHarvest', False),
                              info.get('includeExtras', False), info.get('includeHarvestQL', False),
-                             info.get('includeHarvestBrace', False))
+                             info.get('includeHarvestBrace', False), info.get('includeHarvestPunct', False),
+                             info.get('includeUJI', False))
     config = {
         'architecture': f'TinyCNN64 + Conv1d(4→64→96→128), avg/max pool→128, globals2→fused256→{len(ids)}',
         'optimizer': 'AdamW', 'learningRate': args.lr, 'weightDecay': 1e-4,
         'scheduler': 'CosineAnnealingLR over configured epochs', 'labelSmoothing': .05,
         'batchSize': args.batch, 'workers': args.workers, 'maxPerClassPerEpoch': args.max_per_class,
+        'dropCurvedNine': args.drop_curved_nine,
+        'trainedNines': int((targets == ids.index('glyph_u0039')).sum()) if 'glyph_u0039' in ids else 0,
         'includeHarvest': info.get('includeHarvest', False),
         'includeExtras': info.get('includeExtras', False),
         'includeHarvestQL': info.get('includeHarvestQL', False),
         'includeHarvestBrace': info.get('includeHarvestBrace', False),
+        'includeHarvestPunct': info.get('includeHarvestPunct', False),
+        'includeUJI': info.get('includeUJI', False),
         'trackpadP': args.trackpad_p, 'tremor': list(args.tremor),
         'augmentation': f'rotate ±10°, shear ±0.3, x-scale 0.8–1.25, 3x3 smooth elastic σ=.08, point jitter σ=.01; p={args.trackpad_p:g} simulated 8–16ms trackpad clock + 3-tap average + {args.tremor[0] * 100:g}–{args.tremor[1] * 100:g}% tremor; p=.2 reverse one stroke; p=.1 permute multi-stroke order',
         'timestampPolicy': 'discard source times because MathWriting/HWRT use milliseconds while CROHME may use ordinal fallbacks; trackpad augmentation synthesizes monotonic millisecond intervals',
@@ -911,6 +989,8 @@ def selfcheck(args: argparse.Namespace) -> None:
         'mw-harvest-brace-train.jsonl.gz'
     assert len(source_groups(BUILD, True, True, True, True)['train']) == 9
     assert len(source_groups(BUILD, True, True, True, True)['valid']) == 7
+    assert source_groups(BUILD, False, False, False, False, True)['valid'][-1].name == \
+        'mw-harvest-punct-valid.jsonl.gz'
 
     fixture_path = ROOT / 'Tests/CanvasKitTests/Fixtures/raster/fixtures.json'
     fixtures = json.loads(fixture_path.read_text())['fixtures']
@@ -973,14 +1053,15 @@ def class_ids(path: Path = VOCAB) -> list[str]:
     ids = [entry['id'] for entry in classes]
     if not (len(ids) == 59 and 'junk' not in ids or len(ids) == 60 and 'junk' in ids
             or len(ids) == 62 and {'junk', 'glyph_u006C', 'glyph_u0071'} <= set(ids)
-            or len(ids) == 64 and {'junk', 'glyph_u006C', 'glyph_u0071',
-                                   'glyph_u007B', 'glyph_u007D'} <= set(ids)):
+            or len(ids) in (64, 77, 88) and {'junk', 'glyph_u006C', 'glyph_u0071',
+                                         'glyph_u007B', 'glyph_u007D'} <= set(ids)):
         raise ValueError('math-vocab.json must contain 59 classes, 60 with junk, '
-                         '62 with junk/l/q, or 64 with junk/l/q plus braces')
-    if len(ids) in (62, 64):
-        members = {entry['id']: entry['labels'] for entry in classes}
+                         '62 with junk/l/q, 64 with junk/l/q plus braces, 77 with capitals, or 88 with punctuation')
+    if len(ids) in (62, 64, 77, 88):
+        members = {entry['id']: [label for label in entry['labels'] if not label.isupper()]
+                   for entry in classes}
         expected = {'bar': ['1', '|'], 'glyph_u006C': ['l'], 'glyph_u0071': ['q']}
-        if len(ids) == 64:
+        if len(ids) >= 64:
             expected |= {'glyph_u007B': ['{'], 'glyph_u007D': ['}']}
         if any(members[key] != labels for key, labels in expected.items()):
             raise ValueError('newer vocabularies require bar={1,|} and singleton classes')
@@ -1103,6 +1184,79 @@ def export_calibration(path: Path, checkpoint_hash: str, epoch: int,
     if not ((.90 if calibration.get('commitMode') else .99) <= precision <= 1 and 0 <= harmful <= .5):
         raise ValueError('calibration did not meet validation gates')
     return {key: calibration[key] for key in (*bounds, 'disabledLabels')}
+
+
+def tail_angle(strokes: list[np.ndarray]) -> float | None:
+    """Degrees between a glyph's stem ending (last 20% of the lowest stroke) and straight down."""
+    strokes = [stroke[:, :2] for stroke in strokes if len(stroke) >= 2]
+    if not strokes:
+        return None
+    stem = max(strokes, key=lambda stroke: stroke[:, 1].max())
+    arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(stem, axis=0), axis=1))])
+    ending = stem[-1] - stem[np.searchsorted(arc, .8 * arc[-1], side='right') - 1]
+    length = np.linalg.norm(ending)
+    return float(np.degrees(np.arccos(np.clip(ending[1] / length, -1, 1)))) if length > 0 else None
+
+
+def sampling_targets(cache: Path, ids: list[str], drop_curved_nine: float | None) -> np.ndarray:
+    """Train targets for the sampler; 9s whose tail hooks past the limit get -1 (never drawn).
+
+    A hooked 9 is the same shape as g, so keeping them teaches the model a coin flip.
+    """
+    paths = _cache_paths(cache, 'train')
+    targets = np.array(np.load(paths['targets'], mmap_mode='r'), dtype=np.int64)
+    if drop_curved_nine is None:
+        return targets
+    arrays = {key: np.load(paths[key], mmap_mode='r') for key in ('raw-points', 'raw-stroke-offsets', 'raw-record-offsets')}
+    for index in np.flatnonzero(targets == ids.index('glyph_u0039')):
+        angle = tail_angle(_raw_strokes_from_cache(arrays, int(index)))
+        if angle is None or angle >= drop_curved_nine:
+            targets[index] = -1
+    return targets
+
+
+# Classes held at the median share, untouched by the correction. junk: scribble rejection must
+# not change. bar (1, |): its frequency is genuine and Ayush's l is cursive, so lowering it only
+# split a straight stroke between 1, l and dot until none reached the commit floor (stuck ink).
+PRIOR_NEUTRAL_CLASSES = ('junk', 'bar')
+
+
+def class_log_prior(targets: np.ndarray, ids: list[str], max_per_class: int) -> np.ndarray:
+    """Log of each class's per-epoch draw share; PRIOR_NEUTRAL_CLASSES get the median."""
+    draws = np.minimum(np.bincount(targets, minlength=len(ids)), max_per_class).astype(np.float64)
+    log_prior = np.log(np.maximum(draws, 1) / draws.sum())
+    median = np.median(log_prior)
+    for class_id in PRIOR_NEUTRAL_CLASSES:
+        if class_id in ids:
+            log_prior[ids.index(class_id)] = median
+    return log_prior
+
+
+def adjust(args: argparse.Namespace) -> None:
+    """Fold a class-frequency correction (logit adjustment) into the classifier bias.
+
+    The per-epoch sampler shows common classes (2, minus, 1) up to 10x more than rare ones
+    (z, g, q), so ambiguous ink leans common. Subtracting tau*log(class share) from the
+    logits removes that lean; folding it into the bias means calibration, Core ML and the
+    app see it with no runtime code. Writes a new run directory sharing the source cache.
+    """
+    source = Path(args.checkpoint).parent
+    model, saved, ids = _checkpoint(argparse.Namespace(output=source, checkpoint=args.checkpoint, vocab=args.vocab))
+    # The prior must match what training actually sampled, including any dropped hooked 9s.
+    targets = sampling_targets(source, ids, saved['trainingConfig'].get('dropCurvedNine'))
+    shift = -args.prior_tau * class_log_prior(targets[targets >= 0], ids, args.max_per_class)
+    with torch.no_grad():
+        model.classifier.bias += torch.tensor(shift, dtype=model.classifier.bias.dtype)
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=False)
+    (out / 'cache').symlink_to((source / 'cache').resolve())
+    shutil.copy(source / 'prepare.json', out / 'prepare.json')
+    config = {**saved['trainingConfig'], 'priorTau': args.prior_tau, 'priorSource': str(args.checkpoint),
+              'priorPolicy': f'classifier bias -= tau*log(per-epoch class share), {"/".join(PRIOR_NEUTRAL_CLASSES)} at median share'}
+    torch.save({**saved, 'state': {k: v.detach().cpu() for k, v in model.state_dict().items()},
+                'trainingConfig': config}, out / 'best.pt')
+    print(json.dumps({'output': str(out), 'priorTau': args.prior_tau,
+                      'shift': {ids[i]: round(float(shift[i]), 3) for i in np.argsort(shift)[[0, -1]]}}))
 
 
 def export(args: argparse.Namespace) -> None:
@@ -1264,6 +1418,8 @@ def main() -> None:
     prepare_parser.add_argument('--include-extras', action='store_true')
     prepare_parser.add_argument('--include-harvest-ql', action='store_true')
     prepare_parser.add_argument('--include-harvest-brace', action='store_true')
+    prepare_parser.add_argument('--include-harvest-punct', action='store_true')
+    prepare_parser.add_argument('--include-uji', action='store_true')
     prepare_parser.set_defaults(run=prepare)
     train_parser = commands.add_parser('train')
     train_parser.add_argument('--build-dir', type=Path, default=BUILD)
@@ -1274,11 +1430,20 @@ def main() -> None:
     train_parser.add_argument('--batch', type=int, default=512)
     train_parser.add_argument('--workers', type=int, default=8)
     train_parser.add_argument('--max-per-class', type=int, default=MAX_EPOCH_CLASS)
+    train_parser.add_argument('--drop-curved-nine', type=float, default=None, metavar='DEGREES',
+                              help="skip training 9s whose tail turns this far from straight down (g-shaped)")
     train_parser.add_argument('--device', default='mps')
     train_parser.add_argument('--lr', type=float, default=1e-3)
     train_parser.add_argument('--trackpad-p', type=_probability, default=.5)
     train_parser.add_argument('--tremor', type=_tremor_range, default=(.01, .03), metavar='MIN-MAX')
     train_parser.set_defaults(run=train)
+    adjust_parser = commands.add_parser('adjust')
+    adjust_parser.add_argument('--checkpoint', type=Path, required=True)
+    adjust_parser.add_argument('--output', type=Path, required=True)
+    adjust_parser.add_argument('--vocab', type=Path, default=VOCAB)
+    adjust_parser.add_argument('--prior-tau', type=float, required=True)
+    adjust_parser.add_argument('--max-per-class', type=int, default=MAX_EPOCH_CLASS)
+    adjust_parser.set_defaults(run=adjust)
     report_parser = commands.add_parser('report')
     report_parser.add_argument('--build-dir', type=Path, default=BUILD)
     report_parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)

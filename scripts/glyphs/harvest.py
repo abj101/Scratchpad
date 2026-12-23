@@ -250,7 +250,10 @@ def _contact_sheet(samples: list[dict], destination: Path) -> None:
     rows = max(1, math.ceil(len(samples) / columns))
     sheet = Image.new("RGB", (columns * cell, rows * cell), "white")
     draw = ImageDraw.Draw(sheet)
-    font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 14)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 14)
+    except OSError:  # not macOS (training PC): the sheet's labels use Pillow's own font
+        font = ImageFont.load_default(14)
     for index, item in enumerate(samples):
         label, image = item["label"], item["image"]
         x, y = (index % columns) * cell, (index // columns) * cell

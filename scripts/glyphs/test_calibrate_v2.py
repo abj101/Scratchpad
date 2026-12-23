@@ -209,7 +209,8 @@ class CalibrationTests(unittest.TestCase):
             with zipfile.ZipFile(archive, 'w') as stream:
                 stream.writestr('fixture/Task1_onlineRec/MainTask_formula/Train.zip', inner.getvalue())
             with patch('calibrate_v2.datasets._writer_split', return_value='valid'):
-                lines = _formulas(archive, 'valid')
+                # Case folding is the F7 vocabulary's behaviour; G2 keeps capitals.
+                lines = _formulas(archive, 'valid', Path(__file__).with_name('math-vocab-f7.json'))
             self.assertEqual([item['label'] for item in lines[0]['symbols']], ['x', '<unk>', '2'])
             self.assertEqual(lines[0]['excludedFunctionWordSymbols'], 2)
 

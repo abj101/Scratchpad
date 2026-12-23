@@ -1,6 +1,7 @@
 # Math glyph v2 training
 
-`train_v2.py` builds the 59-class raster-plus-pen-path model. It reads the prepared
+`train_v2.py` builds the raster-plus-pen-path model. The class count comes from `--vocab`
+(88 in the shipped `math-vocab.json`; older vocabularies are kept as `math-vocab-*.json`). It reads the prepared
 MathWriting symbol, CROHME train/formula and isolated-symbol, and HWRT train pools, plus
 the existing synthetic pool. CROHME's writer-held-out validation records and HWRT's
 existing validation assignment form validation. It never opens `crohme-test` or any
@@ -37,7 +38,10 @@ if the source pool is smaller than its deficit, the fixed-seed sampler reuses ro
 replacement. The per-epoch sampler draws uniformly without replacement from each class
 pool, up to 20,000 records per class.
 
-For Wave 3 F3, run `prepare --include-harvest` in a fresh output directory after harvest
+The shipped model also uses `prepare --include-extras --include-harvest --include-harvest-ql
+--include-harvest-punct --include-uji`, `train --drop-curved-nine 45`, and `adjust --prior-tau 0.376`.
+
+To add harvested MathWriting glyphs, run `prepare --include-harvest` in a fresh output directory after harvest
 QA passes. It adds `datasets/mw-harvest-train.jsonl.gz` to training and the corresponding
 `mw-harvest-valid.jsonl.gz` to validation; the cache and checkpoint record both hashes.
 
@@ -77,8 +81,7 @@ selects a checkpoint. `CAP-test` remains unused.
 The Core ML export is an ML Program with Float32 interfaces. Use `--precision mixed`
 for trained weights: learned feature operations and output heads remain FP32,
 while intermediate activations, pooling, and input normalization use FP16.
-Ayush approved this Wave 2 exception on 2026-10-04 after pure FP16 missed the
-0.003 parity gate. The 1,000,000-byte and 0.003 parity limits remain mandatory.
+Pure FP16 misses the 0.003 parity gate. The 1,000,000-byte and 0.003 parity limits remain mandatory.
 `--precision float16` remains the default for reproducing the dummy runtime check.
 Export records the frozen training-script hash separately from the export-script
 hash; data, vocabulary, raster, sequence, and selected-report lineage must still match.
@@ -88,7 +91,7 @@ The model interfaces are:
 - `glyphImage`: grayscale 32×32 image, black 0 / white 255, scale 1
 - `strokePoints`: `[1, 128, 4]`
 - `strokeGlobals`: `[1, 2]`
-- `logits`: `[1, 59]`
+- `logits`: `[1, classes]`
 - `embedding`: `[1, 256]`, post-ReLU fused hidden layer before dropout and classification
 
 Export compiles into the selected ignored build directory, rejects bundles over 1,000,000
