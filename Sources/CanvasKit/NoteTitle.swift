@@ -54,6 +54,8 @@ public enum NoteTitle {
             .trimmingCharacters(in: .whitespaces)
         s = s.replacingOccurrences(of: "^([•◦▪‣⁃–\\-*]|\\d+[.)]|[a-zA-Z][.)])\\s+", with: "",
                                    options: .regularExpression)
+        // A leading dot hides the file: ".4" is 0.4, not 4; any other is dropped.
+        if s.range(of: "^\\.\\d", options: .regularExpression) != nil { s = "0" + s }
         while s.hasPrefix(".") { s.removeFirst() }
         s = s.trimmingCharacters(in: .whitespaces)
         if s.count > maxLength {

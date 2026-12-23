@@ -17,12 +17,14 @@ struct ScratchpadApp: App {
                 .environmentObject(appState.canvasHandle)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: NoteWindow.side, height: NoteWindow.contentHeight)
+        .defaultSize(width: NoteWindow.windowWidth, height: NoteWindow.windowHeight)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Scratchpad") {
                     let credits = """
+                    The bundled math model is for non-commercial use only. It was trained on MathWriting by Google Research (CC BY-NC-SA 4.0), CROHME 2019 (CC BY-NC-SA 3.0), UJI Pen Characters v2 (CC BY 4.0), and the sources below.
+
                     Math glyph training data: HWRT by Martin Thoma, with approximately 90% of its data provided by Daniel Kirsch via detexify-data; HASYv2 by Martin Thoma. Both datasets are used under the Open Data Commons Open Database License (ODbL) 1.0.
                     HWRT: https://doi.org/10.5281/zenodo.50022
                     HASYv2: https://doi.org/10.5281/zenodo.259444
@@ -30,6 +32,8 @@ struct ScratchpadApp: App {
 
                     Clean glyphs and synthetic stroke variants use Hershey fonts, originally created by Dr. A. V. Hershey at the U.S. National Bureau of Standards; the font-data format was created by James Hurt. See the bundled HERSHEY-NOTICE.txt for the complete acknowledgement.
                     Synthetic strokes also use Relief SingleLine by The Relief SingleLine Project Authors, under the SIL Open Font License 1.1; the license is bundled with the source notice.
+
+                    Equation editing uses MathLive, under the MIT License, with KaTeX fonts, under the SIL Open Font License 1.1.
                     """
                     NSApp.orderFrontStandardAboutPanel(options: [
                         .credits: NSAttributedString(string: credits)
@@ -63,6 +67,12 @@ struct ScratchpadApp: App {
                     Button("Convert to Document") { appState.convertCurrentNote(to: .document) }
                         .disabled(appState.session == nil)
                 }
+            }
+
+            CommandGroup(after: .windowArrangement) {
+                // Also: hold the title band, or the summon shortcut.
+                Button("Toggle Lock to Front") { Summon.toggleLock() }
+                    .keyboardShortcut("l", modifiers: [.command, .option])
             }
 
             CommandGroup(after: .toolbar) {
@@ -294,6 +304,17 @@ private struct FrictionSpacingPicker: View {
 }
 #endif
 
+/// Writing: math input (equations) or text. Observes settings so the check and disabled state follow.
+private struct MathInputToggle: View {
+    @ObservedObject var settings: CanvasSettings
+
+    var body: some View {
+        Toggle("Math Input", isOn: $settings.scribeMath)
+            .keyboardShortcut("m", modifiers: .control)
+            .disabled(!settings.offersScribeZones)
+    }
+}
+
 #if DEBUG
 /// Debug: Write and Scribe idle time after pen-up before the letter commits.
 private struct LetterDelayPicker: View {
@@ -311,17 +332,6 @@ private struct LetterDelayPicker: View {
     }
 }
 #endif
-
-/// Scribe's math input (ink, not text). Observes settings so the check and disabled state follow.
-private struct MathInputToggle: View {
-    @ObservedObject var settings: CanvasSettings
-
-    var body: some View {
-        Toggle("Math Input", isOn: $settings.scribeMath)
-            .keyboardShortcut("m", modifiers: .control)
-            .disabled(!settings.offersScribeZones)
-    }
-}
 
 /// Observes settings itself so the disabled state follows the selection.
 private struct ConvertToTextButton: View {
@@ -348,14 +358,6 @@ private struct ExitTabletModeButton: View {
 }
 
 final class CanvasHandle: ObservableObject {
-    weak var scrollView: CanvasScrollView? {
-        didSet {
-            if oldValue !== scrollView { oldValue?.setWritingPanelModeHint(nil) }
-            scrollView?.setWritingPanelModeHint(writingPanelModeHint)
-        }
-    }
-    var writingPanelModeHint: NSView? {
-        didSet { scrollView?.setWritingPanelModeHint(writingPanelModeHint) }
-    }
+    weak var scrollView: CanvasScrollView?
     let settings = CanvasSettings()
 }

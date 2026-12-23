@@ -5,17 +5,17 @@ import Foundation
 //
 // Semantic note names: an automatically named note (`namedByUser != true`) is
 // renamed by the on-device language model when the user leaves it, only if its
-// typed text changed since the last semantic name. First-line naming
-// (`NoteTitle.derive`) stays the fallback while no semantic name exists or the
-// model is unavailable. Recognized handwriting counts as text; ink not yet recognized stays "Untitled".
+// typed text changed since the last semantic name. A model name is only used while
+// the note's text supports it (`isSupported`); otherwise the note is named by its
+// first line (`NoteTitle.derive`). Recognized handwriting counts as text; ink not yet recognized stays "Untitled".
 
 /// Suggests a short title for a note's text. Implemented with Foundation
 /// Models on macOS 26+ (`NoteNamers.system()`); tests use a mock.
 public protocol NoteNamer: AnyObject {
     /// Whether a suggestion can be made right now (Apple Intelligence on, model ready).
     var isAvailable: Bool { get }
-    /// A cleaned title (`NoteTitle.cleanSuggestion`) for `text`; nil when the
-    /// model has nothing usable. Never called with empty text.
+    /// A cleaned title (`NoteTitle.cleanSuggestion`) that `text` supports
+    /// (`NoteTitle.isSupported`); nil when the model has nothing usable. Never called with empty text.
     func suggestTitle(for text: String) async throws -> String?
 }
 
@@ -87,12 +87,38 @@ extension NoteTitle {
         return title.prefix(1).uppercased() + title.dropFirst()
     }
 
-    /// Whether `text` is readable enough for the model to name: at least half of its words of 3+ letters
-    /// are real words. Gibberish makes the model invent a topic; the first line is the better title.
-    /// True when there are no such words (math, short notes), where the model is trusted.
+    /// Whether `text` gives the model something to name: math, or words of 3+ letters of which at least half
+    /// are real. Given less (".4", "x", gibberish) the model invents a topic; the first line is the better title.
     public static func isNameable(_ text: String, isWord: (String) -> Bool = ScribeText.systemIsWord) -> Bool {
-        let words = text.split { !$0.isLetter }.map { $0.lowercased() }.filter { $0.count >= 3 }
-        return words.isEmpty || words.filter(isWord).count * 2 >= words.count
+        let words = words(in: text)
+        return words.isEmpty ? isMath(text) : words.filter(isWord).count * 2 >= words.count
+    }
+
+    /// Whether a model `title` fits what the note says: it is built from the note's words, or the note has
+    /// math, whose topic ("Quadratic Equation") is named without appearing in the text.
+    public static func isSupported(_ title: String, by text: String) -> Bool {
+        reusesWords(title, from: text) || isMath(text)
+    }
+
+    /// At least half of the title's words are in `text`, allowing for endings ("egg", "eggs").
+    static func reusesWords(_ title: String, from text: String) -> Bool {
+        let source = words(in: text)
+        let wanted = words(in: title).filter { !["the", "and", "for", "from", "with"].contains($0) }
+        let found = wanted.filter { word in
+            source.contains { $0.hasPrefix(word) || word.hasPrefix($0) || $0.commonPrefix(with: word).count >= 5 }
+        }
+        return !found.isEmpty && found.count * 2 >= wanted.count
+    }
+
+    /// An equation or LaTeX, not just numbers.
+    static func isMath(_ text: String) -> Bool {
+        text.contains(where: \.isLetter) && text.contains { "=^\\\u{221A}\u{222B}\u{2211}\u{220F}\u{2264}\u{2265}\u{2248}".contains($0) }
+    }
+
+    /// Lowercased words of 3+ letters, without LaTeX commands.
+    private static func words(in text: String) -> [String] {
+        text.replacingOccurrences(of: "\\\\[a-zA-Z]+", with: " ", options: .regularExpression)
+            .split { !$0.isLetter }.map { $0.lowercased() }.filter { $0.count >= 3 }
     }
 
     /// Whether leaving a note should ask the model for a name: automatic

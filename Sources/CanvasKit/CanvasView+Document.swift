@@ -73,7 +73,7 @@ extension CanvasView {
             documentModelContent = block.content
         }
         // Model updates land here too: keep the menu's slide, or the text snaps back under the bar.
-        body.setFrameOrigin(worldToView(CGPoint(x: block.origin.x, y: block.origin.y + documentBodyShift)))
+        body.setFrameOrigin(worldToView(CGPoint(x: documentBodyOrigin.x, y: block.origin.y + documentBodyShift)))
         body.setWidth(block.width)
         body.setPageHeight(frame.height)
         if let overlay = inkOverlayView, subviews.last !== overlay {
@@ -148,9 +148,9 @@ extension CanvasView {
     func documentViewportDidChange(animated: Bool = false) {
         guard layout == .document, model.effectiveLayout == .document, let id = documentBodyID,
               let view = documentBodyView else { return }
-        let origin = CGPoint(x: DocumentLayout.sideMargin, y: DocumentLayout.topInset)
+        let origin = documentBodyOrigin
         let shown = CGPoint(x: origin.x, y: origin.y + documentBodyShift)
-        let width = DocumentLayout.columnWidth(viewportWidth: frame.width)
+        let width = documentColumnWidth
         let changed = view.frame.origin != worldToView(shown) || abs(view.frame.width - width) > 0.01
         // Only the menu's slide animates; scrolling and resizing stay instant.
         if animated {
@@ -172,30 +172,30 @@ extension CanvasView {
         onDocumentLayoutChange?()
     }
 
-    /// How far the body sits below its stored origin: where the tool bar really ends (reported by
-    /// the chrome, whatever the window's safe area) plus the open formatting bar.
+    /// Where the body's text starts when nothing is shifted: its side margin, or further in when the
+    /// tool bar (or an open panel) sits on the left.
+    var documentBodyOrigin: CGPoint {
+        CGPoint(x: max(DocumentLayout.sideMargin, chromeInsets.left), y: DocumentLayout.topInset)
+    }
+
+    /// The text column: between the body's left edge and the right side margin or the tool bar.
+    var documentColumnWidth: CGFloat {
+        max(0, frame.width - documentBodyOrigin.x - max(DocumentLayout.sideMargin, chromeInsets.right))
+    }
+
+    /// How far the body sits below its stored origin: down to the chrome's top reserve when a bar
+    /// (or an open panel) runs across the top, 0 otherwise.
     var documentBodyShift: CGFloat {
-        let measured = toolbarBottom.map { $0 + FloatingChromeLayout.spacing - DocumentLayout.topInset } ?? 0
-        return measured + documentBarShift
+        max(0, chromeInsets.top - DocumentLayout.topInset)
     }
 
-    /// Called by the chrome with the tool bar's bottom edge, in the canvas's coordinates;
-    /// nil when no bar floats over the canvas, which puts the body back at its stored origin.
-    public func setToolbarBottom(_ bottom: CGFloat?) {
-        guard bottom != toolbarBottom else { return }
-        toolbarBottom = bottom
-        documentViewportDidChange()
+    /// Called by the chrome whenever the tool bar or an open panel changes what the writing area
+    /// must keep clear. The text shifts and rewraps to match, sliding with the panel's own spring.
+    public func setChromeInsets(_ insets: ChromeInsets) {
+        guard insets != chromeInsets else { return }
+        chromeInsets = insets
         refreshScribeTarget()
-    }
-
-    /// Slides the body down (or back up) with the formatting bar. Only the bar calls this:
-    /// the style dropdown draws over the text and leaves the layout alone.
-    public func setFormattingBarShown(_ shown: Bool) {
-        let shift: CGFloat = shown ? DocumentLayout.formattingBarDrop : 0
-        guard shift != documentBarShift else { return }
-        documentBarShift = shift
-        refreshScribeTarget()
-        // Same 0.32s spring as the bar's own transition, so the text and bar move together.
+        // Same 0.32s spring as the panel's own transition, so the text and panel move together.
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.32
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -219,6 +219,9 @@ extension CanvasView {
         } else {
             (enclosingScrollView as? CanvasScrollView)?.updateDocumentSize()
         }
+        // Deleting text or an equation in the note moves the caret without going through Scribe,
+        // so the Scribe caret must follow it here, not stay at the old end of the removed text.
+        refreshScribeTarget()
         onDocumentLayoutChange?()
     }
 
@@ -283,10 +286,13 @@ extension CanvasView {
         let caret = view.selectedCaretRect().offsetBy(dx: view.frame.minX, dy: view.frame.minY)
         view.textView.scrollRangeToVisible(view.textView.selectedRange())
         let clip = scrollView.contentView
-        // Clear the formatting bar too while it is open, or the caret scrolls under it.
-        let inset = DocumentLayout.topInset + documentBodyShift
-        guard caret.minY < clip.bounds.minY + inset else { return }
-        clip.scroll(to: NSPoint(x: 0, y: max(0, caret.minY - inset)))
+        // Keep the caret clear of the tool bar and any open panel, top or bottom, or it scrolls under them.
+        let inset = max(DocumentLayout.topInset, chromeInsets.top)
+        if caret.minY < clip.bounds.minY + inset {
+            clip.scroll(to: NSPoint(x: 0, y: max(0, caret.minY - inset)))
+        } else if caret.maxY > clip.bounds.maxY - chromeInsets.bottom {
+            clip.scroll(to: NSPoint(x: 0, y: caret.maxY + chromeInsets.bottom - clip.bounds.height))
+        } else { return }
         scrollView.reflectScrolledClipView(clip)
     }
 }

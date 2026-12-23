@@ -12,8 +12,10 @@ import Foundation
 enum MathStrokeSegmenter {
     /// Overlap tolerance as a share of the ink height.
     static let overlapTolerance: CGFloat = 0.10
-    /// Log-prior against each additional symbol (about a 0.8 probability factor).
-    static let splitPenalty = 0.223
+    /// Log-prior against each additional symbol. None: the model's junk class (merged neighbours,
+    /// symbol + /) already sinks a merged blob's score. G3f on held-out ink (scripts/glyphs/seg_eval.py):
+    /// math runs 90.5% exact, with scripts 85%, ending in / 79%; fast text words 89%.
+    static let splitPenalty = 0.0
     /// Above this many candidate boundaries, split at every one without scoring.
     static let scoredBoundaryLimit = 6
 

@@ -20,6 +20,9 @@ public enum MathFraction {
         public var extent: CGRect
         public var startsAfterWordSpace: Bool
         public var isBody: Bool
+        /// The editor's auto-inserted `)` sits right after this letter: the writer arrowed out of
+        /// the group, so it is closed even though no `)` was handwritten.
+        public var closesGroup = false
 
         public init(id: UUID, label: String?, extent: CGRect,
                     startsAfterWordSpace: Bool = false, isBody: Bool = true) {
@@ -289,6 +292,7 @@ public enum MathFraction {
             let index = start - 1
             let item = row.items[index]
             if case .letter(let letter) = item, let label = letter.label {
+                if letter.closesGroup { parenthesisDepth += 1 }  // its closer is met first, walking back
                 if parenthesisDepth == 0, letter.isBody, isSeparator(label) { break }
                 if label == ")" { parenthesisDepth += 1 }
                 else if label == "(" {
@@ -307,9 +311,10 @@ public enum MathFraction {
         var removed: [UUID] = []
         if !range.isEmpty,
            case .letter(let first) = row.items[range.lowerBound], first.label == "(",
-           case .letter(let last) = row.items[range.upperBound - 1], last.label == ")",
+           case .letter(let last) = row.items[range.upperBound - 1], last.label == ")" || last.closesGroup,
             matchingClose(in: row.items, forOpenAt: range.lowerBound, before: range.upperBound) == range.upperBound - 1 {
-            removed = [first.id, last.id]
+            // An auto-closed group has no `)` letter: the editor drops its closer with the `(`.
+            removed = last.label == ")" ? [first.id, last.id] : [first.id]
         }
 
         let originalBounds = bounds(of: row.items[start..<end])
@@ -642,6 +647,10 @@ public enum MathFraction {
             guard case .letter(let letter) = items[index] else { continue }
             if letter.label == "(" { depth += 1 }
             if letter.label == ")" {
+                depth -= 1
+                if depth == 0 { return index }
+            }
+            if letter.closesGroup {
                 depth -= 1
                 if depth == 0 { return index }
             }

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import CanvasKit
 
@@ -28,6 +29,7 @@ final class NoteTitleTests: XCTestCase {
         XCTAssertEqual(NoteTitle.sanitize("\t1.\tFirst step"), "First step")
         XCTAssertEqual(NoteTitle.sanitize("a/b: c"), "a b c")
         XCTAssertEqual(NoteTitle.sanitize("..hidden"), "hidden")
+        XCTAssertEqual(NoteTitle.sanitize(".4"), "0.4")
         XCTAssertNil(NoteTitle.sanitize(" \t "))
     }
 
@@ -84,10 +86,6 @@ final class NamedByUserTests: XCTestCase {
 
 }
 
-import XCTest
-import AppKit
-@testable import CanvasKit
-
 final class SemanticTitleTests: XCTestCase {
 
     // MARK: - Helper for TextBlocks
@@ -138,18 +136,37 @@ final class SemanticTitleTests: XCTestCase {
         }
     }
 
-    // MARK: - needsSemanticTitle Tests
+    // MARK: - Model name checks
 
-    func test_semanticTitle_userNamedNote_doesNotRename() {
-        let result = NoteTitle.needsSemanticTitle(namedByUser: true, text: "any text", lastDigest: nil)
-        XCTAssertFalse(result)
+    func test_isNameable_nothingToName_isFalse() {
+        let isWord: (String) -> Bool = { $0 != "hhhshs" }
+        for text in [".4", "42", "7 8 9", "x", "2+2", "hhhshs"] {
+            XCTAssertFalse(NoteTitle.isNameable(text, isWord: isWord), text)
+        }
+        for text in ["buy bread", "F = ma", "\\frac{1}{2} + \\frac{1}{3}"] {
+            XCTAssertTrue(NoteTitle.isNameable(text, isWord: isWord), text)
+        }
     }
 
-    func test_semanticTitle_unchangedDigest_doesNotRename() {
+    /// Pairs the on-device model really returned.
+    func test_isSupported_rejectsNamesTheNoteDoesNotSay() {
+        for (title, text) in [("Milk Eggs Bread", ".4"), ("Milk Eggs Bread", "buy bread"), ("Gibberish", "hello"),
+                              ("Food Items", "milk\neggs")] {
+            XCTAssertFalse(NoteTitle.isSupported(title, by: text), "\(title) for \(text)")
+        }
+        for (title, text) in [("Milk Eggs Bread", "Milk\neggs\nbread\nbutter"), ("Gift for Dad", "gift for dad"),
+                              ("Dentist Appointment Tuesday", "call dentist tuesday to reschedule cleaning"),
+                              ("Quadratic Equation", "x^2 + 5x + 6 = 0")] {
+            XCTAssertTrue(NoteTitle.isSupported(title, by: text), "\(title) for \(text)")
+        }
+    }
+
+    // MARK: - needsSemanticTitle Tests
+
+    func test_semanticTitle_skipsUserNamedAndUnchangedNotes() {
         let text = "same text"
-        let digest = NoteTitle.digest(text)
-        let result = NoteTitle.needsSemanticTitle(namedByUser: false, text: text, lastDigest: digest)
-        XCTAssertFalse(result)
+        XCTAssertFalse(NoteTitle.needsSemanticTitle(namedByUser: true, text: text, lastDigest: nil))
+        XCTAssertFalse(NoteTitle.needsSemanticTitle(namedByUser: false, text: text, lastDigest: NoteTitle.digest(text)))
     }
 
     // MARK: - Persistence Tests

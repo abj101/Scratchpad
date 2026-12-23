@@ -165,9 +165,6 @@ final class HandwritingCacheTests: XCTestCase {
     }
 }
 
-import XCTest
-@testable import CanvasKit
-
 @MainActor
 final class HandwritingIndexerTests: XCTestCase {
     override func setUp() { MockHandwritingRecognizer.version = 1 }
@@ -208,7 +205,7 @@ final class HandwritingIndexerTests: XCTestCase {
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
             XCTAssertTrue(mock.calls.isEmpty)
-            try await Task.sleep(nanoseconds: 600_000_000)
+            try await waitUntil { indexer.cache?.lines.count == 3 }
             XCTAssertEqual(mock.calls.count, 3)
             XCTAssertEqual(indexer.cache?.lines.count, 3)
         }
@@ -345,8 +342,6 @@ final class HandwritingIndexerTests: XCTestCase {
 }
 
 #if DEBUG
-import XCTest
-@testable import CanvasKit
 
 final class GlyphCaptureTests: XCTestCase {
     private var directory: URL!
@@ -508,6 +503,7 @@ final class GlyphCaptureTests: XCTestCase {
         view.toolController.smoothingEnabled = false
         view.startGlyphCapture(directory: directory)
         defer { view.stopGlyphCapture() }
+        view.handleTouches([], timestamp: 0)  // the summoning finger has lifted
         let rect = try XCTUnwrap(view.writingPanel?.cell?.rect)
         for (index, tool) in [Tool.eraser, .pointer].enumerated() {
             settings.tool = tool

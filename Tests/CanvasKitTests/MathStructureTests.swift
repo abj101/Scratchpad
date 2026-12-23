@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import XCTest
 @testable import CanvasKit
@@ -104,7 +105,6 @@ final class MathFractionTests: XCTestCase {
             XCTAssertEqual(plan.activeSlot, .numerator)
         }
     }
-
 
     func test_mathFraction_fallbackAndRecorded_metricsAreExact() {
         let fallback = row()
@@ -402,9 +402,6 @@ final class MathFractionTests: XCTestCase {
 }
 
 #if DEBUG
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 final class MathFractionCommitTests: XCTestCase {
     private struct Fixture {
@@ -555,10 +552,6 @@ final class MathFractionCommitTests: XCTestCase {
 }
 #endif
 
-import CoreGraphics
-import XCTest
-@testable import CanvasKit
-
 final class MathScriptTests: XCTestCase {
     private let cell = LetterCell(margin: 0, top: 100, height: 40)
 
@@ -584,11 +577,7 @@ final class MathScriptTests: XCTestCase {
         }
     }
 
-
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class MathStructureTests: XCTestCase {
     func test_mathStructure_label_mapsKnownStructures() {
@@ -615,13 +604,9 @@ final class MathStructureTests: XCTestCase {
         }
     }
 
-
 }
 
 #if DEBUG
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 /// Answers every function-run recognition with one fixed name, so `lim` reaches the editor.
 private actor StructureFunctionRecognizer: HandwritingRecognizer {
@@ -675,11 +660,11 @@ private actor StructureFunctionRecognizer: HandwritingRecognizer {
 
     @discardableResult
     private func commit(_ label: String, in fixture: Fixture, x: CGFloat? = nil,
-                        y: CGFloat = 106, height: CGFloat = 10) throws -> CanvasView.WrittenLetter {
+                        y: CGFloat = 106, height: CGFloat = 10, width: CGFloat = 6) throws -> CanvasView.WrittenLetter {
         fixture.view.mathGlyphClassifier = try classifier(for: label)
         let originX = x ?? (fixture.view.writingCell?.cursorX ?? 110)
         let stroke = Stroke(points: [StrokePoint(x: originX, y: y, t: 0),
-                                     StrokePoint(x: originX + 6, y: y + height, t: 0.1)],
+                                     StrokePoint(x: originX + width, y: y + height, t: 0.1)],
                             color: RGBA(r: 0.2, g: 0.4, b: 0.8, a: 1), width: 2)
         fixture.view.pendingLetter = [stroke]
         fixture.view.commitPendingLetter(follow: false)
@@ -689,13 +674,9 @@ private actor StructureFunctionRecognizer: HandwritingRecognizer {
     private func editor(in fixture: Fixture) async throws -> MathLiveEditorView {
         let editor = try XCTUnwrap(fixture.view.mathEditorForTesting,
                                    "Handwritten math must mount the equation editor")
-        for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+        try await waitUntil { editor.isReady }
         XCTAssertTrue(editor.isReady, "Bundled MathLive should load offline")
         return editor
-    }
-
-    private func flush(_ editor: MathLiveEditorView) async {
-        await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
     }
 
     private func latex(_ editor: MathLiveEditorView, matching predicate: (String) -> Bool,
@@ -798,6 +779,33 @@ private actor StructureFunctionRecognizer: HandwritingRecognizer {
                        "Advancing past the upper slot must reach the body: \(source)")
     }
 
+    func test_mathStructureCommit_slashUsesOperandAtCaret() async throws {
+        // Compare an explicit closer, an arrow over the auto-closer, and a slash inside it.
+        for (input, arrow, numerator) in [("(2x+4)", false, "2x+4"), ("(2x+4", true, "2x+4"),
+                                          ("2x", true, "2x"), ("(2x+4", false, "4")] {
+            let fixture = try fixture()
+            XCTAssertTrue(fixture.view.settings.autoCloseBrackets)
+            for label in input { _ = try commit(String(label), in: fixture) }
+            if arrow {
+                let field = try await editor(in: fixture)
+                _ = try await latex(field) { $0.contains(String(input.last!)) }
+                fixture.view.navigateMathEquation("right")
+            }
+            _ = try commit("/", in: fixture, height: 12, width: 8)
+            let field = try await editor(in: fixture)
+            var source = try await latex(field) { $0.contains("\\frac") }
+            let context = "\(input), arrow=\(arrow)"
+            if numerator == "4" {
+                XCTAssertTrue(source.contains(#"2x+\frac{4}"#), "\(context): \(source)")
+            } else {
+                XCTAssertTrue(source.hasPrefix("\\frac{\(numerator)}"), "\(context): \(source)")
+                _ = try commit("5", in: fixture)
+                source = try await latex(field) { $0.contains("{5}") }
+                XCTAssertEqual(source, "\\frac{\(numerator)}{5}", context)
+            }
+        }
+    }
+
     func test_mathStructureCommit_handwrittenLim_opensItsConditionSlot() async throws {
         let recognizer = StructureFunctionRecognizer(result: "lim")
         let fixture = try fixture(recognizer: recognizer)
@@ -816,7 +824,7 @@ private actor StructureFunctionRecognizer: HandwritingRecognizer {
         XCTAssertTrue(source.contains("\\lim_{x\\to"), "The variable must fill below lim: \(source)")
 
         _ = try commit("→", in: fixture, y: 124, height: 8)
-        _ = try commit("0", in: fixture, y: 124, height: 8)
+        _ = try commit("0", in: fixture, y: 124, height: 8, width: 4)
         source = try await latex(editor) { $0.contains("\\lim_{x\\to0}") }
         XCTAssertEqual(source, #"\lim_{x\to0}"#, "The limit condition must read variable-to-value: \(source)")
     }
@@ -837,7 +845,7 @@ private actor StructureFunctionRecognizer: HandwritingRecognizer {
         XCTAssertFalse(source.contains("_{x}"), "A condition written early must not dangle after lim: \(source)")
 
         _ = try commit("→", in: fixture, y: 124, height: 8)
-        _ = try commit("0", in: fixture, y: 124, height: 8)
+        _ = try commit("0", in: fixture, y: 124, height: 8, width: 4)
         source = try await latex(editor) { $0.contains("\\lim_{x\\to0}") }
         XCTAssertEqual(source, #"\lim_{x\to0}"#, "The limit condition must read variable-to-value: \(source)")
     }
@@ -908,7 +916,7 @@ private actor StructureFunctionRecognizer: HandwritingRecognizer {
     }
 
     /// Absolute value lives on the `|` label, which the bar class shares with the digit 1.
-    /// The candidate pill is how a written bar is corrected into the delimiter.
+    /// The suggestion bar is how a written bar is corrected into the delimiter.
     func test_mathStructureCommit_correctedAbsoluteBar_bringsItsCloser() async throws {
         let fixture = try fixture()
         // The bar class reads as the digit; disabling it keeps the later commits from
@@ -939,3 +947,91 @@ private actor StructureFunctionRecognizer: HandwritingRecognizer {
     }
 }
 #endif
+
+final class MathDescenderTests: XCTestCase {
+    private let cell = LetterCell(margin: 0, top: 0, height: 100)
+    private let likelihoods = ["9": 0.7, "g": 0.2, "q": 0.1]
+
+    func testTailBelowLowerGuideFavoursG() {
+        let weighted = MathScript.descenderWeighted(likelihoods, ys: [32, 50, 80], cell: cell)
+        XCTAssertGreaterThan(weighted["g"]!, weighted["9"]!)
+        XCTAssertEqual(weighted.values.reduce(0, +), 1, accuracy: 1e-9)
+    }
+
+    func testStemStoppingAboveGuideKeepsNine() {
+        let weighted = MathScript.descenderWeighted(likelihoods, ys: [32, 50, 62], cell: cell)
+        XCTAssertGreaterThan(weighted["9"]!, likelihoods["9"]!)
+        XCTAssertLessThan(weighted["g"]!, likelihoods["g"]!)
+    }
+
+    func testAmbiguousDepthLowInkAndUnrelatedLabelsAreUntouched() {
+        XCTAssertEqual(MathScript.descenderWeighted(likelihoods, ys: [32, 72], cell: cell), likelihoods)
+        XCTAssertEqual(MathScript.descenderWeighted(likelihoods, ys: [65, 95], cell: cell), likelihoods)
+        let noNine = ["g": 0.6, "y": 0.4]
+        XCTAssertEqual(MathScript.descenderWeighted(noNine, ys: [32, 90], cell: cell), noNine)
+    }
+}
+
+final class MathRingTests: XCTestCase {
+    private let cell = LetterCell(margin: 0, top: 0, height: 100)
+    private let ring = ["0": 0.855, "o": 0.095, "°": 0.05]
+
+    private func weighted(width: CGFloat, height: CGFloat, script: Bool = false,
+                          _ likelihoods: [String: Double]? = nil) -> [String: Double] {
+        MathScript.ringWeighted(likelihoods ?? ring, extent: CGRect(x: 0, y: 30, width: width, height: height),
+                                cell: cell, inScriptLane: script)
+    }
+
+    func testShortRoundRingReadsAsO() {
+        let w = weighted(width: 22, height: 24)  // Ayush's o: 0.24 tall, aspect ~0.9
+        XCTAssertGreaterThan(w["o"]!, w["0"]!)
+        XCTAssertEqual(w["o"]! + w["0"]!, 0.95, accuracy: 1e-9)
+        XCTAssertEqual(w["°"], 0.05)
+    }
+
+    func testTallNarrowRingReadsAsZero() {
+        let w = weighted(width: 27, height: 55)  // Ayush's 0: 0.55 tall, aspect ~0.5
+        XCTAssertGreaterThan(w["0"]!, ring["0"]!)
+        XCTAssertLessThan(w["o"]!, ring["o"]!)
+    }
+
+    func testConflictingCuesAndNonRingsAreUntouched() {
+        XCTAssertEqual(weighted(width: 50, height: 55), ring)  // round but tall
+        XCTAssertEqual(weighted(width: 12, height: 24), ring)  // short but narrow
+        XCTAssertEqual(weighted(width: 10, height: 10), ring)  // degree-sized
+        let a = ["a": 0.8, "o": 0.1, "0": 0.1]
+        XCTAssertEqual(weighted(width: 22, height: 24, a), a)  // top guess is not a ring
+        let sureZero = ["0": 0.9, "8": 0.1]
+        XCTAssertEqual(weighted(width: 22, height: 24, sureZero), sureZero)  // not the merged 0/o class
+    }
+
+    func testScriptLaneUsesShapeOnly() {
+        let w = weighted(width: 50, height: 55, script: true)  // round; height ignored in a script
+        XCTAssertGreaterThan(w["o"]!, w["0"]!)
+    }
+}
+
+final class MathStraightStrokeTests: XCTestCase {
+    private let cell = LetterCell(margin: 0, top: 0, height: 100)
+    private let split = ["1": 0.39, "l": 0.27, ".": 0.14, "|": 0.02]  // a logged stuck stroke
+
+    func testStraightUprightStrokeCommitsAsOne() {
+        let line = (0...10).map { CGPoint(x: 50 + CGFloat($0) * 0.8, y: 30 + CGFloat($0) * 3.5) }
+        let w = MathScript.straightStrokeWeighted(split, strokes: [line], cell: cell)
+        XCTAssertEqual(w["1"]!, 0.80, accuracy: 1e-9)
+        XCTAssertNil(w["l"]); XCTAssertNil(w["."])
+        XCTAssertEqual(w["|"], 0.02)
+    }
+
+    func testCursiveLoopSlashAndDotAreUntouched() {
+        let loop = [CGPoint(x: 50, y: 65), CGPoint(x: 60, y: 40), CGPoint(x: 55, y: 30),
+                    CGPoint(x: 48, y: 40), CGPoint(x: 52, y: 65), CGPoint(x: 58, y: 62)]
+        let slash = [CGPoint(x: 40, y: 65), CGPoint(x: 60, y: 30)]
+        let dot = [CGPoint(x: 50, y: 60), CGPoint(x: 50, y: 63)]
+        for ink in [loop, slash, dot] {
+            XCTAssertEqual(MathScript.straightStrokeWeighted(split, strokes: [ink], cell: cell), split)
+        }
+        let line = [CGPoint(x: 50, y: 30), CGPoint(x: 50, y: 65)]
+        XCTAssertEqual(MathScript.straightStrokeWeighted(split, strokes: [line, line], cell: cell), split)
+    }
+}

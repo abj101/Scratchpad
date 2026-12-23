@@ -164,7 +164,27 @@ final class TabletInputSourceTests: XCTestCase {
         TouchSample(id: AnyHashable(id), normalized: CGPoint(x: x, y: y))
     }
 
-    func test_tabletInput_twoFingersWithPenUp_suspendsInput() {
+    func test_tabletInput_requireLift_ignoresSummoningFingerUntilLiftOrGrace() {
+        let source = TabletInputSource(mapping: TabletMapping(visibleWorldRect: CGRect(x: 0, y: 0, width: 100, height: 100), inset: 0))
+        let sink = RecordingSink()
+        source.sink = sink
+        source.penChanged(.down, timestamp: 1.0)
+
+        source.requireLift(at: 1.0)
+        source.touchesChanged([finger(1, 0.5, 0.5)], timestamp: 1.1)
+        source.touchesChanged([finger(1, 0.6, 0.6)], timestamp: 1.2)
+        XCTAssertFalse(source.isDrawing, "the finger that summoned the writing area must not ink")
+        source.touchesChanged([], timestamp: 1.3)
+        source.touchesChanged([finger(1, 0.5, 0.5)], timestamp: 1.35)
+        XCTAssertTrue(source.isDrawing, "a fresh touch after the lift inks")
+        source.touchesChanged([], timestamp: 1.4)
+
+        source.requireLift(at: 2.0)
+        source.touchesChanged([finger(1, 0.5, 0.5)], timestamp: 2.0 + TabletInputSource.liftGrace + 0.1)
+        XCTAssertTrue(source.isDrawing, "a finger landing after the grace period inks without a lift")
+    }
+
+    func test_tabletInput_twoFingersWithPenUp_suspendsUntilLift() {
         let source = TabletInputSource(mapping: TabletMapping(visibleWorldRect: CGRect(x: 0, y: 0, width: 100, height: 100), inset: 0))
         let sink = RecordingSink()
         source.sink = sink
@@ -175,9 +195,15 @@ final class TabletInputSourceTests: XCTestCase {
         XCTAssertTrue(source.isSuspended)
         XCTAssertNil(source.hoverPoint)
 
-        // Pen goes down with no stale suspension left once only one finger remains.
+        sink.events.removeAll()
         source.touchesChanged([], timestamp: 1.1)
         XCTAssertFalse(source.isSuspended)
+        XCTAssertEqual(sink.phases, [])
+
+        source.touchesChanged([finger(1, 0.7, 0.7)], timestamp: 1.15)
+        XCTAssertFalse(source.isSuspended)
+        XCTAssertFalse(source.isDrawing, "pen is up")
+        XCTAssertNotNil(source.hoverPoint)
     }
 
     func test_tabletInput_penDownWithTwoContacts_usesHighestContact() {
@@ -198,37 +224,6 @@ final class TabletInputSourceTests: XCTestCase {
         XCTAssertTrue(source.isDrawing)
         XCTAssertEqual(sink.phases, [.began])
         XCTAssertLessThan(sink.events.last?.point.y ?? 100, 50, "uses the upper contact (world y is down)")
-    }
-
-    func test_tabletInput_afterAllFingersLift_resumesInput() {
-        let mapping = TabletMapping(visibleWorldRect: CGRect(x: 0, y: 0, width: 100, height: 100), inset: 0)
-        let source = TabletInputSource(mapping: mapping)
-        let sink = RecordingSink()
-        source.sink = sink
-
-        source.touchesChanged([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.5, y: 0.5))], timestamp: 1.0)
-
-        // Two fingers
-        source.touchesChanged([
-            TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.5, y: 0.5)),
-            TouchSample(id: AnyHashable(2), normalized: CGPoint(x: 0.3, y: 0.3))
-        ], timestamp: 1.05)
-
-        XCTAssertTrue(source.isSuspended)
-
-        // Both lift
-        sink.events.removeAll()
-        source.touchesChanged([], timestamp: 1.1)
-
-        XCTAssertFalse(source.isSuspended)
-        XCTAssertEqual(sink.phases, [])
-
-        // Touch again
-        source.touchesChanged([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.7, y: 0.7))], timestamp: 1.15)
-
-        XCTAssertFalse(source.isSuspended)
-        XCTAssertFalse(source.isDrawing, "pen is up")
-        XCTAssertNotNil(source.hoverPoint)
     }
 
     func test_tabletInput_newFingerAfterLift_startsNewStroke() {

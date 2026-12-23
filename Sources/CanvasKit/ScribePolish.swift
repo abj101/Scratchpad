@@ -199,6 +199,12 @@ public enum ScribePolish {
             if single && a == b { return true }
             guard isSingleTypo(a, b), !r.contains(where: { names[$0] }),
                   p.allSatisfy({ polishedPlausible[$0] }) else { return false }
+            // Allow moving a boundary between two real words only when the
+            // letters match and the local segmenter independently agrees.
+            if r.count == 2, p.count == 2, a == b,
+               ScribeSegmenter.segment(String(a), lexicon: .system) == polishedWords[p].joined(separator: " ").lowercased() {
+                return true
+            }
             return single || r.contains(where: { !rawPlausible[$0] })
         }
 
@@ -285,7 +291,10 @@ public enum ScribePolish {
     }
 
     private static func isSingleTypo(_ a: [Character], _ b: [Character]) -> Bool {
-        if distance(a, b) <= 1 { return true }
+        distance(a, b) <= 1 || isAdjacentSwap(a, b)
+    }
+
+    private static func isAdjacentSwap(_ a: [Character], _ b: [Character]) -> Bool {
         guard a.count == b.count else { return false }
         let mismatches = a.indices.filter { a[$0] != b[$0] }
         guard mismatches.count == 2, mismatches[1] == mismatches[0] + 1 else { return false }
@@ -366,43 +375,27 @@ public enum ScribePolish {
         return result as String
     }
 
-    /// The system text checker's corrections for `piece` as it reads after `context`: automatic
-    /// corrections, grammar fixes with a single suggestion, and spelling corrections. Only
-    /// `piece` is returned. The checker is used on the calling (main) thread.
+    /// Check the new words in the selected spelling language. Automatic language
+    /// detection on short fragments can miss errors. Only the new piece is edited.
     public static let systemAutocorrect: (_ context: String, _ piece: String) -> String = { context, piece in
-        guard !piece.isEmpty else { return piece }
-        // The recognizer's complete tokens are stronger evidence than a spell-check
-        // guess. Preserve capitalized names and words tagged as personal names.
-        if isProtectedName(in: piece, context: context) { return piece }
         let checker = NSSpellChecker.shared
         let prefix = context + ScribeText.separator(before: context, piece: piece)
         let full = prefix + piece
         let pieceRange = NSRange(location: (prefix as NSString).length, length: (piece as NSString).length)
-        let tag = NSSpellChecker.uniqueSpellDocumentTag()
-        defer { checker.closeSpellDocument(withTag: tag) }
-        var options: [NSSpellChecker.OptionKey: Any] = [:]
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { options[.waitForAllGrammarCheckingResultsKey] = true }
-        #endif
-        let results = checker.check(full, range: NSRange(location: 0, length: (full as NSString).length),
-                                    types: NSTextCheckingResult.CheckingType([.spelling, .correction, .grammar]).rawValue, options: options,
-                                    inSpellDocumentWithTag: tag, orthography: nil, wordCount: nil)
         var edits: [(range: NSRange, replacement: String)] = []
-        var spelling: [NSRange] = []
-        for result in results {
-            switch result.resultType {
-            case .spelling:
-                spelling.append(result.range)
-            default:
-                break
-            }
-        }
-        // Correct only explicit spelling errors. Contextual grammar/automatic fixes can
-        // rewrite a correctly recognized word (including a name).
-        for range in spelling where NSMaxRange(range) <= (full as NSString).length {
+        for token in wordRanges(in: piece) {
+            let word = token.word
+            guard !ScribeText.systemIsWord(word) else { continue }
+            let range = NSRange(location: pieceRange.location + token.range.location, length: token.range.length)
+            let before = (full as NSString).substring(to: range.location)
+            guard !isProtectedName(in: word, context: before) else { continue }
             if let fix = checker.correction(forWordRange: range, in: full, language: checker.language(),
-                                            inSpellDocumentWithTag: tag), !fix.isEmpty {
+                                            inSpellDocumentWithTag: 0), !fix.isEmpty {
                 edits.append((range, fix))
+            } else if let guess = checker.guesses(forWordRange: range, in: full, language: checker.language(),
+                                                   inSpellDocumentWithTag: 0)?.first,
+                      word.count >= 3, isAdjacentSwap(Array(word), Array(guess)) {
+                edits.append((range, guess))
             }
         }
         return applying(edits, to: full, within: pieceRange)

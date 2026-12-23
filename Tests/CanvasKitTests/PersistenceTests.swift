@@ -1,5 +1,5 @@
-import XCTest
 import AppKit
+import XCTest
 @testable import CanvasKit
 
 final class PersistenceTests: XCTestCase {
@@ -426,9 +426,6 @@ final class PersistenceTests: XCTestCase {
     }
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class ClipboardTests: XCTestCase {
 
     func step(_ um: UndoManager, _ body: () -> Void) {
@@ -482,9 +479,9 @@ final class ClipboardTests: XCTestCase {
         copyView.setContents(source)
         copyView.beginEditing()
         copyView.textView.setSelectedRange(NSRange(location: 0, length: source.length))
-        NSPasteboard.general.clearContents()
+        CanvasRuntime.pasteboard.clearContents()
         copyView.textView.copy(nil)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), #"value \frac{x}{y}"#)
+        XCTAssertEqual(CanvasRuntime.pasteboard.string(forType: .string), #"value \frac{x}{y}"#)
 
         let pasteView = TextBlockView(blockID: UUID(), width: 320)
         pasteView.setContents(NSAttributedString())
@@ -498,7 +495,7 @@ final class ClipboardTests: XCTestCase {
         XCTAssertNotNil(pasted)
         XCTAssertEqual(pasted?.latex, equation.latex)
         XCTAssertNotEqual(pasted?.id, equation.id)
-        NSPasteboard.general.clearContents()
+        CanvasRuntime.pasteboard.clearContents()
     }
 
     // MARK: - CanvasModel paste
@@ -536,9 +533,6 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(model.strokes, [s])
     }
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class NoteConversionTests: XCTestCase {
     func test_conversion_documentToCanvas_preservesTextAndInkGeometry() {

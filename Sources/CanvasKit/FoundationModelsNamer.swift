@@ -11,6 +11,7 @@ public final class FoundationModelsNamer: NoteNamer {
         var title: String?
     }
 
+    /// The math examples are topics a note rarely has: the model tends to answer a similar note with one.
     private static let instructions = """
         You name notes. Read the note and reply with a title of 2 to 5 words naming its main subject.
         Reuse words from the note. Never invent a topic. No punctuation.
@@ -20,11 +21,11 @@ public final class FoundationModelsNamer: NoteNamer {
         Note: milk, eggs, bread, coffee beans
         Title: Milk Eggs Bread
 
-        Note: x^2 + 5x + 6 = 0, factor it, roots x = -2 and x = -3
-        Title: Quadratic Equation Practice
+        Note: F(n) = F(n-1) + F(n-2), F(0) = 0, F(1) = 1
+        Title: Fibonacci Sequence
 
-        Note: d/dx sin(x) = cos(x), d/dx cos(x) = -sin(x)
-        Title: Derivative of Sine
+        Note: zeta(s) = 1 + 1/2^s + 1/3^s + 1/4^s
+        Title: Riemann Zeta Function
 
         Note: hhhhshshhshshs
         Title: (none)
@@ -43,7 +44,11 @@ public final class FoundationModelsNamer: NoteNamer {
             let prompt = "Note:\n\(text)\n\nTitle:"
             let response = try await session.respond(to: prompt, generating: Suggestion.self,
                                                      options: GenerationOptions(sampling: .greedy))
-            return response.content.title.flatMap(NoteTitle.cleanSuggestion)
+            guard let title = response.content.title.flatMap(NoteTitle.cleanSuggestion),
+                  NoteTitle.isSupported(title, by: text) else { return nil }
+            // With little to go on, the model repeats an example ("Milk Eggs Bread") instead of naming the note.
+            let copied = Self.instructions.localizedCaseInsensitiveContains(title)
+            return copied && !NoteTitle.reusesWords(title, from: text) ? nil : title
         } catch LanguageModelSession.GenerationError.guardrailViolation {
             return nil
         } catch LanguageModelSession.GenerationError.exceededContextWindowSize {

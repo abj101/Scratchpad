@@ -226,7 +226,7 @@ final class DocumentBodyTests: XCTestCase {
         canvas.copy(nil)
 
         // Read from pasteboard
-        let pb = NSPasteboard.general
+        let pb = CanvasRuntime.pasteboard
         let payload = ClipboardPayload.read(from: pb)
 
         // Should have text and strokes
@@ -243,25 +243,15 @@ final class DocumentBodyTests: XCTestCase {
 
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class DocumentLayoutTests: XCTestCase {
 
-    func test_topInset_formattingBarClosed_clearsTopBand() {
+    func test_documentInsets_reserveChromeAndFormattingBar() {
         XCTAssertEqual(DocumentLayout.topInset, FloatingChromeLayout.topZoneHeight)
-    }
-
-    func test_formattingBar_open_movesTextBelowBar() {
         XCTAssertEqual(DocumentLayout.formattingBarDrop,
                        FloatingChromeLayout.formattingBarHeight + FloatingChromeLayout.spacing)
     }
 
 }
-
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 final class DocumentScrollTests: XCTestCase {
     func test_documentScroll_zoomAndHorizontalScroll_pinsViewport() {
@@ -278,9 +268,6 @@ final class DocumentScrollTests: XCTestCase {
     }
 
 }
-
-import XCTest
-@testable import CanvasKit
 
 /// Lines are 20 pt tall from y = 100. Each paragraph is `10 * lines` characters
 /// long and ends in "\n"; the column is x 28...428.
@@ -347,10 +334,6 @@ final class DrawingZoneTests: XCTestCase {
     }
 
 }
-
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 final class DrawingZoneIntegrationTests: XCTestCase {
     private let sentence = "The quick brown fox jumps over the lazy dog while the rain keeps falling on the roof. "

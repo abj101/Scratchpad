@@ -3,9 +3,12 @@ import AppKit
 /// A borderless, non-activating child positioned by the writing area setting.
 /// Neither movable nor resizable.
 final class WritingPanelWindow: NSPanel {
-    /// Transparent margin around the panel and pill for their shadows.
+    /// Transparent margin around the panel for its shadow.
     static let padding: CGFloat = 12
     static let minimumNoteHeight: CGFloat = 600
+    // AppKit can show a child as soon as it is attached. Track the note independently.
+    private weak var offscreenNote: NSWindow?
+    var noteWindow: NSWindow? { CanvasRuntime.isHeadless ? offscreenNote : parent }
     private var placement = WritingPanelPlacement.attached
     private var noteObservers: [NSObjectProtocol] = []
     /// Set while fading out; a show during the fade cancels the pending removal.
@@ -13,26 +16,37 @@ final class WritingPanelWindow: NSPanel {
     private var fadeTarget: CGFloat = 1
 
     private func fade(to alpha: CGFloat, then done: (() -> Void)? = nil) {
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if CanvasRuntime.isHeadless {
+            alphaValue = alpha
+            if let done { DispatchQueue.main.async { done() } }
+            return
+        }
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
         fadeTarget = alpha
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = reduce ? 0 : 0.18
-            animator().alphaValue = alpha
-        } completionHandler: { [weak self] in
+        var finished = false
+        let finish = { [weak self] in
+            guard !finished else { return }
+            finished = true
             // An interrupted or dropped animation must not leave the panel stuck transparent.
             if let self, self.fadeTarget == alpha { self.alphaValue = alpha }
             done?()
         }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            animator().alphaValue = alpha
+        } completionHandler: { finish() }
+        // An occluded window (locked screen, another Space) never runs its animation or completion.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.02) { finish() }
     }
 
-    /// Holds the panel and pill, and routes clicks.
+    /// Holds the panel and its suggestions, and routes clicks.
     let content = WritingPanelContentView()
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        // The panel and pill draw their own shadows; the window's would trace their alpha as a jagged outline.
+        // The panel draws its own shadow; the window's would trace its alpha as a jagged outline.
         hasShadow = false
         level = .floating
         isReleasedWhenClosed = false
@@ -58,11 +72,12 @@ final class WritingPanelWindow: NSPanel {
         var target = NSRect(x: anchor.x, y: anchor.y - size.height, width: size.width, height: size.height)
         target.origin.x = min(max(target.minX, screen.minX), max(screen.minX, screen.maxX - target.width))
         target.origin.y = min(max(target.minY, screen.minY), max(screen.minY, screen.maxY - target.height))
-        if target != frame { setFrame(target, display: true) }
-        if parent !== note {
+        if target != frame { setFrame(target, display: !CanvasRuntime.isHeadless) }
+        if noteWindow !== note {
             stopObservingNote()
             parent?.removeChildWindow(self)
-            note.addChildWindow(self, ordered: .above)
+            if CanvasRuntime.isHeadless { offscreenNote = note }
+            else { note.addChildWindow(self, ordered: .above) }
         }
         // A show can cancel a hide before the old parent is removed; restore its observers too.
         if noteObservers.isEmpty {
@@ -71,14 +86,14 @@ final class WritingPanelWindow: NSPanel {
                 NotificationCenter.default.addObserver(forName: name, object: note, queue: .main) { [weak self, weak note] _ in
                     // AppKit moves child windows after posting the parent's move notification.
                     DispatchQueue.main.async { [weak self, weak note] in
-                        guard let self, let note, self.parent === note else { return }
+                        guard let self, let note, self.noteWindow === note else { return }
                         self.show(beside: note, size: self.frame.size, placement: self.placement)
                     }
                 }
             }
         }
         if shouldReveal {
-            if !isVisible { alphaValue = 0; orderFront(nil) }
+            if !CanvasRuntime.isHeadless, !isVisible { alphaValue = 0; orderFront(nil) }
             isFadingOut = false
             fade(to: 1)
         }
@@ -117,45 +132,27 @@ final class WritingPanelWindow: NSPanel {
 
     func hide() {
         stopObservingNote()
-        guard (isVisible || parent != nil), !isFadingOut else { return }
+        guard (isVisible || noteWindow != nil), !isFadingOut else { return }
         isFadingOut = true
         fade(to: 0) { [weak self] in
             guard let self, self.isFadingOut else { return }
             self.isFadingOut = false
             self.parent?.removeChildWindow(self)
+            self.offscreenNote = nil
             self.orderOut(nil)
         }
     }
 }
 
 /// A press on the panel is the pen, forwarded to the note's canvas; its margin is inert.
-/// Bottom-anchored, so the panel keeps its place as the pill comes and goes.
 final class WritingPanelContentView: NSView {
     /// The note's canvas, which receives the panel's pen input.
     weak var canvasView: CanvasView?
     weak var panel: WritingPanelView?
-    private(set) var modeHintView: NSView?
-    var modeHintSpace: CGFloat { modeHintView.map { $0.fittingSize.height + 6 } ?? 0 }
     /// A press that began on the panel: its drag and release go to the canvas too.
     private var isForwardingPress = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    func setModeHintView(_ view: NSView?) {
-        guard modeHintView !== view else { panel?.layoutInSuperview(); return }
-        modeHintView?.removeFromSuperview()
-        modeHintView = view
-        if let view { addSubview(view) }
-        panel?.layoutInSuperview()
-    }
-
-    func layoutModeHint() {
-        guard let modeHintView else { return }
-        let size = modeHintView.fittingSize
-        modeHintView.frame = CGRect(x: (bounds.width - size.width) / 2,
-                                    y: WritingPanelWindow.padding + max(0, (modeHintSpace - size.height) / 2),
-                                    width: size.width, height: size.height)
-    }
 
     override func mouseDown(with event: NSEvent) {
         if let panel, let canvasView, panel.frame.contains(convert(event.locationInWindow, from: nil)),

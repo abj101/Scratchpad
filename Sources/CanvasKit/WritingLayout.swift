@@ -12,12 +12,63 @@ public enum WritingLayout {
     public static let commitDelay: TimeInterval = 0.25
     /// Scribe: seconds of idle after pen-up before the pending letter commits.
     public static let scribeCommitDelay: TimeInterval = 0.4
-    /// Scribe: trackpad buttons (normalized, origin bottom-left) where a tap acts instead of
-    /// writing: the top-left corner slides the cell on, the top-right toggles math input.
-    /// Narrow full-height trackpad edges: a tap on the right advances, on the left deletes.
-    public static let scribeAdvanceZone = CGRect(x: 0.75, y: 0, width: 0.25, height: 1)
-    public static let scribeDeleteZone = CGRect(x: 0, y: 0, width: 0.25, height: 1)
-    public static var scribeZones: [CGRect] { [scribeAdvanceZone, scribeDeleteZone] }
+    /// Outside Writing mode, a tap in the top half of the left edge enters it.
+    public static let writingEnterZone = CGRect(x: 0, y: 0.5, width: 0.25, height: 0.5)
+    /// Text writing guides, as fractions of the cell height from its top: capitals and ascenders
+    /// reach `textCapLine`, lowercase reaches `textMidLine`, and letters sit on `textBaseline`.
+    public static let textCapLine: CGFloat = MathScript.upperEdge
+    public static let textMidLine: CGFloat = 0.5
+    public static let textBaseline: CGFloat = MathScript.lowerEdge
+
+    /// The handed layouts' writing area, as fractions of the trackpad's width and height. A lower
+    /// height makes the same finger movement write larger, so capitals and symbols need less reach.
+    public static let handedAreaSize = CGSize(width: 0.8, height: 0.72)
+    /// The trackpad's buttons (normalized, origin bottom-left), where a tap acts instead of writing: Next,
+    /// a tall one at the side, and Close in a top corner. Handed: both on the writing hand's side.
+    /// Centered: Next at the left, Close at the right.
+    public static func scribeZones(for hand: WritingHand = .center) -> [CGRect] {
+        let w = buttonWidth(for: hand), h = handedAreaSize.height
+        return [CGRect(x: hand == .right ? 1 - w : 0, y: 0, width: w, height: h),
+                CGRect(x: hand == .left ? 0 : 1 - w, y: h, width: w, height: 1 - h)]
+    }
+
+    private static func buttonWidth(for hand: WritingHand) -> CGFloat { hand == .center ? 0.25 : 1 - handedAreaSize.width }
+
+    /// The rest of the trackpad's top edge, beside Close: the text/math mark, then the last letter's other readings.
+    static func suggestionStrip(for hand: WritingHand) -> CGRect {
+        let w = buttonWidth(for: hand), h = handedAreaSize.height
+        return CGRect(x: hand == .left ? w : 0, y: h, width: 1 - w, height: 1 - h)
+    }
+
+    /// The share of the strip the text/math mark takes.
+    static let modeMarkFraction: CGFloat = 0.12
+
+    /// `count` equal cells after the mark. For the strip on the trackpad and as drawn, so a tap lands on what it shows.
+    static func suggestionCells(_ count: Int, in strip: CGRect) -> [CGRect] {
+        let mark = strip.width * modeMarkFraction, width = (strip.width - mark) / CGFloat(max(1, count))
+        return (0..<count).map { CGRect(x: strip.minX + mark + CGFloat($0) * width, y: strip.minY, width: width, height: strip.height) }
+    }
+
+    /// The writing area in normalized trackpad coordinates. The letter cell fills its height and
+    /// starts at its left edge.
+    static func writingArea(for hand: WritingHand) -> CGRect {
+        guard hand != .center else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        return CGRect(origin: CGPoint(x: hand == .right ? 0 : 1 - handedAreaSize.width, y: 0), size: handedAreaSize)
+    }
+
+    /// The world rect the whole trackpad covers when its writing area sits on `cell`. It keeps the
+    /// trackpad's shape, so ink is never stretched.
+    public static func trackpadRect(for cell: LetterCell, hand: WritingHand) -> CGRect {
+        guard hand != .center else { return cell.rect }
+        let r = cell.rect, area = writingArea(for: hand)
+        let size = CGSize(width: r.width / area.height, height: r.height / area.height)
+        return CGRect(x: r.minX - area.minX * size.width, y: r.maxY - size.height, width: size.width, height: size.height)
+    }
+
+    /// The writing area in world coordinates.
+    static func writingAreaRect(for cell: LetterCell, hand: WritingHand) -> CGRect {
+        worldRect(ofZone: writingArea(for: hand), in: trackpadRect(for: cell, hand: hand))
+    }
 
     /// `zone` (normalized trackpad, origin bottom-left) in the world rect the trackpad maps to.
     public static func worldRect(ofZone zone: CGRect, in r: CGRect) -> CGRect {
@@ -26,6 +77,9 @@ public enum WritingLayout {
     }
     /// Scribe: seconds of idle after the last letter before the phrase is sent to recognition.
     public static let scribePhraseDelay: TimeInterval = 1.0
+    /// "Spaces only": the line stays open longer, since word breaks are only re-read within an open
+    /// line and a pause mid-word would otherwise split the word.
+    public static let scribeSpacesPhraseDelay: TimeInterval = 3.0
     /// Scribe: a new block's left inset from the viewport edge, in screen points.
     public static let scribeLeftInset: CGFloat = 48
     /// Scribe: screen-point gap kept between the free area and the floating chrome / panel.
@@ -71,12 +125,12 @@ public enum WritingLayout {
 
     /// Inked extent of strokes: point bounds grown by half the line width (no
     /// invalidation slack, unlike `Stroke.bounds`). `.null` for no points.
-    public static func letterExtent(_ strokes: [Stroke]) -> CGRect {
+    public static func letterExtent(_ strokes: [Stroke], includeWidth: Bool = true) -> CGRect {
         strokes.reduce(CGRect.null) { rect, stroke in
             guard let first = stroke.points.first else { return rect }
             var r = CGRect(x: first.x, y: first.y, width: 0, height: 0)
             for p in stroke.points.dropFirst() { r = r.union(CGRect(x: p.x, y: p.y, width: 0, height: 0)) }
-            let half = stroke.width / 2
+            let half = includeWidth ? stroke.width / 2 : 0
             return rect.union(r.insetBy(dx: -half, dy: -half))
         }
     }
@@ -93,8 +147,8 @@ public enum WritingLayout {
 
     /// Keep Scribe's chrome stable when the first touch reports the device aspect.
     /// Fit the cell inside a fixed aspect without stretching or clipping its ink.
-    public static func scribePanelWorldRect(for cell: LetterCell) -> CGRect {
-        let rect = cell.rect
+    public static func scribePanelWorldRect(for cell: LetterCell, hand: WritingHand = .center) -> CGRect {
+        let rect = trackpadRect(for: cell, hand: hand)
         let width = max(rect.width, rect.height * TabletMapping.defaultAspect)
         let height = width / TabletMapping.defaultAspect
         return CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2,
@@ -175,18 +229,8 @@ public enum FloatingChromeLayout {
     /// shows the traffic lights and the window border; it drags the window.
     public static let topZoneHeight: CGFloat = topPadding + 20
     public static let findBarHeight: CGFloat = 32
-    public static let formattingBarHeight: CGFloat = 34
+    public static let formattingBarHeight: CGFloat = 30
     public static let spacing: CGFloat = 10
-    /// The paragraph-style dropdown under the formatting bar. Its gap is the same gap
-    /// the bar keeps from the tool bar, so the panels stack on one rhythm.
-    public static let styleMenuGap: CGFloat = spacing
-    public static let styleMenuRowHeight: CGFloat = 26
-    public static let styleMenuRowSpacing: CGFloat = 2
-    public static let styleMenuPadding: CGFloat = 4
-    public static let styleMenuRowCount = 4
-    public static let styleMenuHeight: CGFloat = CGFloat(styleMenuRowCount) * styleMenuRowHeight
-        + CGFloat(styleMenuRowCount - 1) * styleMenuRowSpacing + 2 * styleMenuPadding
-
     /// Screen points from the top of the canvas to the bottom of the chrome.
     public static func height(findVisible: Bool, formattingVisible: Bool = false) -> CGFloat {
         topPadding + toolBarHeight + (findVisible ? spacing + findBarHeight : 0)

@@ -231,9 +231,6 @@ final class SelectionTests: XCTestCase {
     }
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class ResizeTests: XCTestCase {
 
     func step(_ um: UndoManager, _ body: () -> Void) {
@@ -361,13 +358,7 @@ final class ResizeTests: XCTestCase {
         step(um) { model.add(stroke1); model.add(stroke2); model.add(stroke3) }
 
         let selection = SelectionController(model: model)
-        var zoneID: UUID?
-
-        // Group strokes into zones
-        let strokes = [stroke1, stroke2, stroke3]
-        var zones = DrawingZones.grouping(strokes)
-        zoneID = zones.first?.id
-        model.drawingZones = zones
+        model.drawingZones = DrawingZones.grouping([stroke1, stroke2, stroke3])
 
         // Set up expandHit hook to return zone members
         selection.expandHit = { id in

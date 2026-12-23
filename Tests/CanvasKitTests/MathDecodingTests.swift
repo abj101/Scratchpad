@@ -1,3 +1,5 @@
+import AppKit
+import CoreGraphics
 import Foundation
 import XCTest
 @testable import CanvasKit
@@ -177,7 +179,6 @@ final class MathLineDecoderTests: XCTestCase {
         XCTAssertFalse(flattened.revisions.contains { $0.index == 0 })
     }
 
-
     private func symbol(_ likelihoods: [String: Double], displayed: String? = nil) -> MathLineDecoder.Symbol {
         MathLineDecoder.Symbol(labelLikelihoods: likelihoods, displayedLabel: displayed)
     }
@@ -211,10 +212,6 @@ final class MathLineDecoderTests: XCTestCase {
         }
     }
 }
-
-import Foundation
-import XCTest
-@testable import CanvasKit
 
 final class MathLanguageModelTests: XCTestCase {
     private struct Query: Decodable {
@@ -284,28 +281,25 @@ final class MathLanguageModelTests: XCTestCase {
     }
 }
 
-import Foundation
-import XCTest
-@testable import CanvasKit
-
 final class MathVocabularyTests: XCTestCase {
     func test_vocabulary_bundledLabels_matchGlyphResources() throws {
         do {
             let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
             let expected = Set(Array("0123456789") + Array("abcdefghijklmnopqrstuvwxyz")
                                + Array("+−·÷=≠<>≤≥±/!") + Array("()[]{}|") + Array(".,′")
-                               + Array("√∫∑πθΔ∞→°")).map(String.init)
+                               + Array("√∫∑πθΔ∞→°") + Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+                               + Array("?:;\"@#&%$*~")).map(String.init)
 
             XCTAssertEqual(vocabulary.version, 2)
-            XCTAssertEqual(vocabulary.classes.count, 64)
-            XCTAssertEqual(vocabulary.labels.count, 69)
+            XCTAssertEqual(vocabulary.classes.count, 88)
+            XCTAssertEqual(vocabulary.labels.count, 106)
             XCTAssertEqual(vocabulary.classes.map(\.id), vocabulary.classes.map(\.id).sorted())
             XCTAssertEqual(Set(vocabulary.labels.map(\.label)), Set(expected + ["<unk>"]))
             XCTAssertEqual(Set(vocabulary.labels.map(\.label)).count, vocabulary.labels.count)
 
             let classes = Dictionary(uniqueKeysWithValues: vocabulary.classes.map { ($0.id, $0.labels) })
-            XCTAssertEqual(classes["ring"], ["0", "o", "°"])
-            XCTAssertEqual(classes["bar"], ["1", "|"])
+            XCTAssertEqual(classes["ring"], ["0", "o", "°", "O"])
+            XCTAssertEqual(classes["bar"], ["1", "|", "I"])
             XCTAssertEqual(classes["glyph_u006C"], ["l"])
             XCTAssertEqual(classes["glyph_u0071"], ["q"])
             XCTAssertEqual(classes["glyph_u007B"], ["{"])
@@ -316,8 +310,10 @@ final class MathVocabularyTests: XCTestCase {
             XCTAssertTrue(vocabulary.classes.filter { $0.id != "junk" }.allSatisfy { $0.labels.allSatisfy { $0.count == 1 } })
 
             let labelClasses = Dictionary(uniqueKeysWithValues: vocabulary.labels.map { ($0.label, $0.classID) })
-            for label in expected where !["0", "o", "°", "1", "l", "|", ".", "·", ",", "′"].contains(label) {
-                let scalar = try XCTUnwrap(label.unicodeScalars.first)
+            for label in expected where !["0", "o", "°", "O", "1", "l", "|", "I", ".", "·", ",", "′"].contains(label) {
+                // Capitals that look like their lowercase share its class.
+                let shared = "CJKPSUVWXYZ".contains(label)
+                let scalar = try XCTUnwrap((shared ? label.lowercased() : label).unicodeScalars.first)
                 XCTAssertEqual(labelClasses[label], String(format: "glyph_u%04X", scalar.value), label)
             }
             XCTAssertEqual(vocabulary.labels.first(where: { $0.label == "·" })?.kind, "raised")
@@ -341,10 +337,6 @@ final class MathVocabularyTests: XCTestCase {
         }
     }
 }
-
-import CoreGraphics
-import XCTest
-@testable import CanvasKit
 
 final class SymbolResolverTests: XCTestCase {
     private struct ResolverFixture: Decodable {
@@ -509,6 +501,18 @@ final class SymbolResolverTests: XCTestCase {
         }
     }
 
+    func test_resolver_sharedCaseClass_splitsByLineHeight() {
+        let c = "glyph_u0063"
+        let tall = CGRect(x: 0, y: 80, width: 14, height: 20), short = CGRect(x: 0, y: 88, width: 10, height: 12)
+        XCTAssertGreaterThan(SymbolResolver.memberWeights(class: c, bounds: tall, context: context(.text))["C"]!, 0.95)
+        XCTAssertGreaterThan(SymbolResolver.memberWeights(class: c, bounds: short, context: context(.text))["c"]!, 0.95)
+        // Math: a tall c is only a tie, and without line context it stays lowercase.
+        let mathTall = SymbolResolver.memberWeights(class: c, bounds: tall, context: context())
+        XCTAssertGreaterThanOrEqual(mathTall["c"]!, mathTall["C"]!)
+        XCTAssertEqual(SymbolResolver.memberWeights(class: c, bounds: tall, context: context(median: nil)), ["c": 1])
+        XCTAssertEqual(SymbolResolver.memberWeights(class: "glyph_u0041", bounds: short, context: context()), ["A": 1])
+    }
+
     func test_resolver_mathMode_prefersDigits() {
         // No line context (first symbol on a line): the digit dominates.
         let ring = SymbolResolver.memberWeights(class: "ring", bounds: CGRect(x: 0, y: 0, width: 12, height: 14),
@@ -527,7 +531,9 @@ final class SymbolResolverTests: XCTestCase {
         XCTAssertGreaterThan(degree["°"]!, 0.9)
         // Text mode keeps the neutral split.
         let text = SymbolResolver.memberWeights(class: "bar", bounds: .zero, context: context(.text))
-        XCTAssertEqual(text, ["1": 0.5, "|": 0.5])
+        XCTAssertEqual(text["1"]!, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(text["|"]!, 0.5, accuracy: 1e-6)
+        XCTAssertLessThan(text["I"]!, 1e-6)
         XCTAssertNil(bar["l"])
         XCTAssertEqual(bar, ["1": 0.95, "|": 0.05])
     }
@@ -541,9 +547,6 @@ final class SymbolResolverTests: XCTestCase {
 }
 
 #if DEBUG
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 private actor ControlledFunctionRecognizer: HandwritingRecognizer {
     nonisolated static let version = 1

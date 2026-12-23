@@ -8,8 +8,8 @@ public final class CanvasScrollView: NSScrollView {
     public let canvasView: CanvasView
     /// Write mode zoom panel, in `writingWindow` beside the note.
     let writingPanel: WritingPanelView
-    /// Scribe's floating text preview, above the panel.
-    let previewPill = ScribePreviewPill(frame: .zero)
+    /// The last letter's other readings, along the panel's top edge.
+    let suggestionBar = SuggestionBar(frame: .zero)
     /// The panel's own floating window: a child of the note's window while the panel is shown.
     let writingWindow = WritingPanelWindow()
 
@@ -37,9 +37,9 @@ public final class CanvasScrollView: NSScrollView {
         writingWindow.content.canvasView = canvasView
         writingWindow.content.panel = writingPanel
         writingWindow.content.addSubview(writingPanel)
-        previewPill.isHidden = true
-        writingWindow.content.addSubview(previewPill)
-        writingPanel.previewPill = previewPill
+        suggestionBar.isHidden = true
+        writingWindow.content.addSubview(suggestionBar)
+        writingPanel.suggestionBar = suggestionBar
         canvasView.writingPanel = writingPanel
         allowsMagnification = true
         minMagnification = 0.25
@@ -76,11 +76,6 @@ public final class CanvasScrollView: NSScrollView {
     deinit {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         writingWindow.hide()
-    }
-
-    /// Show an app-owned hint in the bottom strip of the floating writing panel.
-    public func setWritingPanelModeHint(_ view: NSView?) {
-        writingWindow.content.setModeHintView(view)
     }
 
     public override func viewDidMoveToWindow() {

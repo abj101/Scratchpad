@@ -116,29 +116,70 @@ public enum ScribeText {
     }
     private static var wordCache: [String: Bool] = [:]
 
-    /// Format recognizer tokens: capitals, spacing, and run-together tokens split into words at once
-    /// by `ScribeSegmenter` ("HimynameisAyush" → "Hi my name is Ayush"). Unknown chunks stay whole, and
-    /// letter fixes are left to the sentence polish. A final token still in progress needs no special
-    /// case: its complete known words are split and an unfinished tail is an unknown chunk, so it stays
-    /// whole. `pauses` (seconds before each non-whitespace character of `raw`, used only if the counts
-    /// match) make boundaries at long pauses cheaper. Includes the separator before the first word.
+    /// Segment before correcting so each word gets its own sentence context.
+    /// Picked offsets and pauses count non-whitespace characters in the raw line.
+    /// With `capitalizes` off, only whitespace is added: every character stays as written.
     public static func formattedPhrase(raw: String, context: String,
-                                       lexicon: ScribeLexicon = .system, pauses: [Double]? = nil) -> String {
-        let words = raw.split(whereSeparator: \.isWhitespace).map(String.init)
-        let aligned = pauses.flatMap { $0.count == words.reduce(0) { $0 + $1.count } ? $0 : nil }
-        let median = aligned.map(ScribeSegmenter.median)
+                                       lexicon: ScribeLexicon = .system, pauses: [Double]? = nil,
+                                       picked: Set<Int> = [], capitalizes: Bool = true,
+                                       autocorrect: ((String, String) -> String)? = nil) -> String {
+        let spaced = ScribeSegmenter.segment(raw, lexicon: lexicon, pauses: pauses)
+        // Handwritten punctuation often has no explicit space on either side.
+        // Treat a period before a common sentence opener as a boundary.
+        // Keep decimals and domain names such as example.com intact.
+        let prose = spaced.replacingOccurrences(of: #"(?<=[,;!?])(?=\p{L})|(?<=\.)(?=(?i:i|we|you|it|he|she|they|the|this|that|what|how|why|hello|hi)\b)"#, with: " ",
+                                                options: .regularExpression)
         var ctx = context, out = "", offset = 0
-        for word in words {
-            let ctxTail = ScribePolish.context(from: ctx)
-            let slice = aligned.map { Array($0[offset..<(offset + word.count)]) }
-            offset += word.count
-            let spaced = ScribeSegmenter.segment(word, lexicon: lexicon, pauses: slice, medianPause: median)
-                .split(separator: " ").map { capitalizingName(String($0), lexicon: lexicon) }.joined(separator: " ")
-            let piece = formatted(raw: spaced, context: ctxTail, autocorrect: { _, piece in piece })
+        for token in prose.split(whereSeparator: \.isWhitespace) {
+            let end = offset + token.count
+            let preserve = (offset..<end).contains(where: picked.contains)
+            offset = end
+            let word = String(token)
+            let piece: String
+            if preserve || !capitalizes {
+                piece = separator(before: ctx, piece: word) + word
+            } else {
+                let named = capitalizingName(word, lexicon: lexicon)
+                let letters = word.trimmingCharacters(in: .punctuationCharacters)
+                let canCorrect = letters.count >= 3 && letters.allSatisfy(\.isLetter)
+                    && !letters.dropFirst().contains(where: \.isUppercase)
+                    && !lexicon.personalNames.contains(letters.lowercased()) && named == word
+                piece = formatted(raw: named, context: ctx) { context, text in
+                    canCorrect ? autocorrect?(context, text) ?? text : text
+                }
+            }
             out += piece
-            ctx += piece
+            ctx = ScribePolish.context(from: ctx + piece)
         }
         return out
+    }
+
+    /// "Spaces only" formatting: `formattedPhrase` without spelling corrections, where a line that
+    /// finishes the word `context` ends in ("hel" + "lo there") continues it instead of adding a space.
+    public static func spacedPhrase(raw: String, context: String, lexicon: ScribeLexicon = .system,
+                                    pauses: [Double]? = nil, picked: Set<Int> = [], capitalizes: Bool = false) -> String {
+        let count = continuationLength(raw: raw, context: context, lexicon: lexicon)
+        let head = String(raw.prefix(count))
+        return head + formattedPhrase(raw: String(raw.dropFirst(count)), context: context + head, lexicon: lexicon,
+                                      pauses: pauses.map { Array($0.dropFirst(count)) },
+                                      picked: Set(picked.map { $0 - count }), capitalizes: capitalizes)
+    }
+
+    /// How many leading letters of `raw` complete the word at the end of `context`: only when the two
+    /// make a known word and aren't already two known words ("to" + "day" stays apart).
+    private static func continuationLength(raw: String, context: String, lexicon: ScribeLexicon) -> Int {
+        let start = String(context.reversed().prefix(while: \.isLetter).reversed())
+        let run = String(raw.prefix(while: \.isLetter))
+        guard !start.isEmpty, !run.isEmpty else { return 0 }
+        func firstPiece(_ text: String) -> String {
+            String(ScribeSegmenter.segment(text, lexicon: lexicon).prefix { !$0.isWhitespace })
+        }
+        func known(_ word: String) -> Bool {
+            ScribeSegmenter.functionWords.contains(word.lowercased()) || lexicon.knows(word)
+        }
+        let joined = firstPiece(start + run)
+        guard joined.count > start.count, known(joined), !(known(start) && known(firstPiece(run))) else { return 0 }
+        return joined.count - start.count
     }
 
     /// Formats a phrase inserted before existing text, adding a separator when
@@ -189,24 +230,10 @@ public enum ScribeText {
         return result
     }
 
-    /// `string` without its last word: the trailing run of non-whitespace (punctuation attached
-    /// to the word included) and the spaces before it. A trailing newline is removed alone, and
-    /// newlines before the word are kept. Nil for empty text.
-    public static func removingLastWord(from string: NSAttributedString) -> NSAttributedString? {
-        let text = string.string as NSString
-        guard text.length > 0 else { return nil }
-        var end = text.length
-        let isNewline = { (i: Int) in CharacterSet.newlines.contains(UnicodeScalar(text.character(at: i)) ?? " ") }
-        let isSpace = { (i: Int) in CharacterSet.whitespaces.contains(UnicodeScalar(text.character(at: i)) ?? "a") }
-        if isNewline(end - 1) {
-            // "\r\n" is one line break.
-            end -= end >= 2 && text.character(at: end - 2) == 13 && text.character(at: end - 1) == 10 ? 2 : 1
-            return string.attributedSubstring(from: NSRange(location: 0, length: end))
-        }
-        while end > 0, isSpace(end - 1) { end -= 1 }
-        while end > 0, !isSpace(end - 1), !isNewline(end - 1) { end -= 1 }
-        while end > 0, isSpace(end - 1) { end -= 1 }
-        return string.attributedSubstring(from: NSRange(location: 0, length: end))
+    /// `string` without its last character ("\r\n" is one line break). Nil for empty text.
+    public static func removingLastCharacter(from string: NSAttributedString) -> NSAttributedString? {
+        guard let last = string.string.last else { return nil }
+        return string.attributedSubstring(from: NSRange(location: 0, length: string.length - String(last).utf16.count))
     }
 
     /// The last `count` words of `text` (newlines kept as spaces), with a leading
@@ -252,7 +279,7 @@ extension ScribeText {
 /// already-finished entry.
 public struct ScribeQueue {
     private enum State { case pending, done(String?) }
-    private var entries: [(id: Int, state: State, afterPendingID: Int?, pauses: [Double]?)] = []
+    private var entries: [(id: Int, state: State, afterPendingID: Int?, pauses: [Double]?, picked: Set<Int>)] = []
     private var nextID = 0
 
     public init() {}
@@ -262,15 +289,15 @@ public struct ScribeQueue {
 
     /// A word being recognized; its id goes to `complete`. `pauses` are the seconds of pause before
     /// each of its letters, handed back with the result.
-    public mutating func enqueuePending(pauses: [Double]? = nil) -> Int {
+    public mutating func enqueuePending(pauses: [Double]? = nil, picked: Set<Int> = []) -> Int {
         defer { nextID += 1 }
-        entries.append((nextID, .pending, nil, pauses))
+        entries.append((nextID, .pending, nil, pauses, picked))
         return nextID
     }
 
     /// Text that needs no recognition (a line break).
     public mutating func enqueueDone(_ text: String, afterPendingID: Int? = nil) {
-        entries.append((nextID, .done(text), afterPendingID, nil))
+        entries.append((nextID, .done(text), afterPendingID, nil, []))
         nextID += 1
     }
 
@@ -287,9 +314,13 @@ public struct ScribeQueue {
 
     /// Like `popReady`, with each word's letter pauses.
     public mutating func popReadyWithPauses(limit: Int = .max) -> [(text: String?, pauses: [Double]?)] {
-        var out: [(text: String?, pauses: [Double]?)] = []
+        popReadyLines(limit: limit).map { ($0.text, $0.pauses) }
+    }
+
+    mutating func popReadyLines(limit: Int = .max) -> [(text: String?, pauses: [Double]?, picked: Set<Int>)] {
+        var out: [(text: String?, pauses: [Double]?, picked: Set<Int>)] = []
         while out.count < limit, let first = entries.first, case .done(let text) = first.state {
-            out.append((text, first.pauses))
+            out.append((text, first.pauses, first.picked))
             entries.removeFirst()
         }
         return out

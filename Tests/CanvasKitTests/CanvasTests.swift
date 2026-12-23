@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import CanvasKit
 
@@ -207,9 +208,6 @@ final class CanvasKitTests: XCTestCase {
     }
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class LODTests: XCTestCase {
     private func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x, y: y) }
 
@@ -237,10 +235,6 @@ final class LODTests: XCTestCase {
     /// grid step and LOD level must still repaint the visible region once.
 }
 
-import AppKit
-import XCTest
-@testable import CanvasKit
-
 final class MouseDrawingTests: XCTestCase {
 
     func test_trackpadPress_absoluteAndWritingModes_drawsStroke() throws {
@@ -254,6 +248,7 @@ final class MouseDrawingTests: XCTestCase {
             settings.handwritingToText = mode == .scribe
             settings.inputMode = mode
             view.toolController.smoothingEnabled = false
+            view.handleTouches([], timestamp: 0)  // writing modes wait for the summoning finger to lift
             func touch(_ x: CGFloat, _ time: TimeInterval) {
                 view.handleTouches([TouchSample(id: 1, normalized: CGPoint(x: x, y: 0.5))], timestamp: time)
             }
@@ -316,9 +311,6 @@ final class MouseDrawingTests: XCTestCase {
 
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class StrokeModelerTests: XCTestCase {
     /// Deterministic pseudo-noise in -1...1.
     private func noise(_ i: Int) -> Double {
@@ -342,9 +334,6 @@ final class StrokeModelerTests: XCTestCase {
     }
 
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class ColorCodeTests: XCTestCase {
 
@@ -380,14 +369,6 @@ final class ColorCodeTests: XCTestCase {
     }
 
 }
-
-import AppKit
-import XCTest
-@testable import CanvasKit
-
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 final class WidthShortcutTests: XCTestCase {
     private func key(_ value: String, type: NSEvent.EventType = .keyDown, repeatKey: Bool = false) throws -> NSEvent {
@@ -431,10 +412,6 @@ final class WidthShortcutTests: XCTestCase {
         }
     }
 }
-
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 final class ZoomLimitTests: XCTestCase {
     func test_zoom_commandsAndRestoredViewport_respectLimits() {

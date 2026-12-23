@@ -82,15 +82,51 @@ public enum SymbolResolver {
     }
 
     /// Distributes a classifier class score across its math labels using line geometry.
+    /// A capital that shares its lowercase class takes part of that letter's weight by height.
     public static func memberWeights(`class` classID: String, bounds originalBounds: CGRect,
                                      context: Context) -> [String: Double] {
+        let members = MathVocabulary.bundled?.classes.first(where: { $0.id == classID })?.labels ?? []
+        // Only a capital sharing its lowercase's class (C with c, I with the 1 bar) is split by height.
+        let capitals = members.filter { $0.count == 1 && $0.first!.isUppercase && $0.first!.isLetter
+            && members.contains($0 == "I" ? "1" : $0.lowercased()) }
+        let lower = caseFreeWeights(class: classID, members: members.filter { !capitals.contains($0) },
+                                    bounds: originalBounds, context: context)
+        guard !capitals.isEmpty else { return lower }
+        // I sits in the 1/| bar class: only text reads a bar as a capital.
+        if classID == "bar", context.mode == .math { return lower }
+        var weights = lower
+        let share = capitalShare(originalBounds, context: context)
+        guard share > 0 else { return lower }
+        for capital in capitals {
+            let base = capital == "I" ? "1" : capital.lowercased()
+            guard let weight = weights[base] else { continue }
+            weights[base] = weight * (1 - share)
+            weights[capital] = weight * share
+        }
+        return weights
+    }
+
+    /// Height against the line: lowercase sits near 0.6 of the line's typical height, capitals near 1.
+    /// Math leans lowercase (variables): a tall glyph there is only a tie and the suggestions offer both,
+    /// and without line context it stays lowercase.
+    // ponytail: fixed 0.79 midpoint and math halving; tune from recognition logs if case flips.
+    static func capitalShare(_ bounds: CGRect, context: Context) -> Double {
+        let math = context.mode == .math
+        guard let ratio = heightRatio(bounds.standardized, context: context), ratio.isFinite else {
+            return math ? 0 : 0.3
+        }
+        let share = sigmoid(Double(ratio) - 0.79)
+        return math ? share * 0.5 : share
+    }
+
+    private static func caseFreeWeights(`class` classID: String, members: [String], bounds originalBounds: CGRect,
+                                        context: Context) -> [String: Double] {
         if classID == "junk" { return ["<unk>": 1] }
         if classID == "glyph_u006C" { return ["l": 1] }
         if classID == "glyph_u0071" { return ["q": 1] }
         if classID == "glyph_u007B" { return ["{": 1] }
         if classID == "glyph_u007D" { return ["}": 1] }
-        guard let members = MathVocabulary.bundled?.classes.first(where: { $0.id == classID })?.labels,
-              !members.isEmpty else { return [:] }
+        guard !members.isEmpty else { return [:] }
         if members.count == 1 { return [members[0]: 1] }
         let math = context.mode == .math
         if classID == "bar" {

@@ -46,11 +46,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     var textViews: [UUID: TextBlockView] = [:]
     var documentBodyID: UUID?
     var documentBodyView: TextBlockView?
-    /// View-only offset of the document body from its stored origin: `formattingBarDrop`
-    /// while the formatting bar is open, 0 when closed. The style dropdown never changes it.
-    var documentBarShift: CGFloat = 0
-    /// Measured bottom edge of the floating tool bar; nil until the chrome reports it.
-    var toolbarBottom: CGFloat?
+    /// Room the floating chrome takes from the writing area, as reported by `setChromeInsets`:
+    /// `top` and `left` are where the text may start, `right` and `bottom` how far in it must stop.
+    var chromeInsets = ChromeInsets()
     var inkOverlayView: InkOverlayView?
     public var onDocumentEdit: (() -> Void)?
     var onDocumentTextEdit: ((NSRange, Int) -> Void)?
@@ -98,7 +96,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     let penKeyMonitor = PenKeyMonitor()
     let relativeSource = RelativeInputSource()
-    let tabletSource = TabletInputSource(mapping: TabletMapping(visibleWorldRect: .zero, inset: 0))
+    let tabletSource = TabletInputSource(mapping: TabletMapping(visibleWorldRect: .zero, inset: 0,
+                                                                       deviceSize: CGSize(width: TabletMapping.lastAspect, height: 1)))
     private let cursorLock = CursorLock()
     private var widthKeyHeld = false
     private var widthScrolled = false
@@ -180,6 +179,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         /// Scribe only: when the letter's first stroke began and its last ended (media time).
         var start: TimeInterval = 0
         var end: TimeInterval = 0
+        /// Scribe text: picked from the suggestions, so re-reading the line keeps it.
+        var isPicked = false
     }
     /// Write mode cell; kept after leaving the mode so it can be resumed.
     var writingCell: LetterCell?
@@ -195,6 +196,15 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     }
     /// The letter whose candidates were dismissed (deleted after, newline, navigation) until a new one lands.
     private var dismissedCandidateID: UUID?
+    /// The last letter of a text line already typed into the note: its suggestions stay until the next
+    /// stroke. `context` is the text ending with it, to tell whether it's still there.
+    private var typedLetter: (letter: WrittenLetter, blockID: UUID, location: Int, context: String)?
+
+    private func dismissSuggestions() {
+        typedLetter = nil
+        dismissedCandidateID = writtenLetters.last?.id
+        refreshMathCandidates()
+    }
     #if DEBUG
     private var glyphCapture: GlyphCapture?
     private var captureRestore: (() -> Void)?
@@ -283,7 +293,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         guard let capture = glyphCapture, !tabletSource.isDrawing, toolController.liveStroke == nil,
               !pendingLetter.isEmpty, let cell = writingCell else { NSSound.beep(); return }
         do { try capture.save(pendingLetter, cell: cell.rect) }
-        catch { writingPanel?.previewPill?.message = "Save failed; ink kept: \(error.localizedDescription)"; return }
+        catch { writingPanel?.suggestionBar?.message = "Save failed; ink kept: \(error.localizedDescription)"; return }
         discardPendingLetter()
         if capture.label == nil { stopGlyphCapture() }
         else { updateGlyphCapturePrompt() }
@@ -293,7 +303,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         guard let capture = glyphCapture, !tabletSource.isDrawing, toolController.liveStroke == nil,
               pendingLetter.isEmpty else { NSSound.beep(); return }
         do { try capture.redoLast(); updateGlyphCapturePrompt() }
-        catch { writingPanel?.previewPill?.message = "Redo failed: \(error.localizedDescription)" }
+        catch { writingPanel?.suggestionBar?.message = "Redo failed: \(error.localizedDescription)" }
     }
 
     /// Cancel drops only the capture draft. Starting again resumes from valid files.
@@ -302,9 +312,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         cancelGesture()
         discardPendingLetter()
         writingPanel?.isGlyphCapture = false
-        writingPanel?.previewPill?.message = nil
-        writingPanel?.previewPill?.preview = nil
-        writingPanel?.previewPill?.context = nil
+        writingPanel?.suggestionBar?.message = nil
+        writingPanel?.suggestionBar?.preview = nil
+        writingPanel?.suggestionBar?.context = nil
         toolController.toolOverride = nil
         captureRestore?()
         captureRestore = nil
@@ -313,13 +323,13 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     private func updateGlyphCapturePrompt() {
         guard let capture = glyphCapture, let label = capture.label else { return }
-        writingPanel?.previewPill?.message = nil
-        writingPanel?.previewPill?.context = "\(capture.count)/\(capture.labels.count * 5) · sample \(capture.sampleNumber)/5"
-        writingPanel?.previewPill?.preview = "\(label)  \(GlyphCapture.codepoints(label).joined(separator: " "))"
+        writingPanel?.suggestionBar?.message = nil
+        writingPanel?.suggestionBar?.context = "\(capture.count)/\(capture.labels.count * 5) · sample \(capture.sampleNumber)/5"
+        writingPanel?.suggestionBar?.preview = "\(label)  \(GlyphCapture.codepoints(label).joined(separator: " "))"
     }
     #endif
     /// Finished strokes of the letter being written; not in the model until committed.
-    var pendingLetter: [Stroke] = []
+    var pendingLetter: [Stroke] = [] { didSet { if pendingLetter.isEmpty != oldValue.isEmpty { updateButtonZones() } } }
     /// Original strokes held for an uncertain math symbol until retry, correction, or deletion.
     var unresolvedMathStrokes: [Stroke] = []
     /// Script lanes open at the equation caret, innermost last; mirrors the editor's own stack.
@@ -392,20 +402,61 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private var scribeLexicon = ScribeLexicon.system
     /// Bumped on every append/delete/leave; a background polish only applies if it still matches.
     private var scribePolishToken = 0
+    /// Only the contiguous text just inserted with assistance on may be revised.
+    private var assistedTail = ""
+    /// The text before the caret right after Delete removed a character of a line: while it is still
+    /// exactly this, the next writing continues there without an automatic space.
+    private var scribeTextAfterDelete: String?
     /// Words the polish pass repaired with high confidence; later passes only change text after them.
     private var scribeLocks: [ScribeLock] = []
-    /// A lone Control or Command press and when it began; released quickly with no key, click
-    /// or scroll in between, it toggles math input (Control) or auto-advance (Command).
-    private var modifierTap: (flags: NSEvent.ModifierFlags, time: TimeInterval)?
-    private var modifierTapMonitor: Any?
     /// On entering Write mode, the pen goes down once every finger is lifted.
     private var zonePenPending = false
+    private var scrollIsSwipe = false
+    /// The single finger in the top-left corner outside Write mode, until it lifts (see `trackWritingToggleTap`).
+    private var writingToggleTouch: (id: AnyHashable, start: CGPoint, last: CGPoint, time: TimeInterval)?
+    /// No touches were down on the previous call, so a new finger may arm the corner tap.
+    private var touchesWereEmpty = true
     /// Scribe's trackpad zones are live (Write family with handwriting-to-text on).
     private var scribeZonesOn = false
     private var scribePolishWork: DispatchWorkItem?
     /// The live, unconfirmed text shown at the end of the target's text view (view only, never in
     /// the model): what it is (separator included) and where it sits.
-    var scribeProvisional: (text: String, range: NSRange)?
+    var scribeProvisional: (text: String, range: NSRange)? { didSet { scheduleProvisionalHighlight() } }
+    /// The view showing the provisional word's highlight.
+    private weak var provisionalHighlightView: TextBlockView?
+    private var provisionalHighlightScheduled = false
+
+    /// Where the section being written starts in the highlighted view.
+    private var scribeEditStart: Int?
+
+    /// Scribe text writing keeps the section being written in the math field's gray box, from where
+    /// writing began to the caret (provisional text included). Settled once per pass: provisional
+    /// text is removed and re-inserted on every update, and the box grows from where it was.
+    private func scheduleProvisionalHighlight() {
+        guard !provisionalHighlightScheduled else { return }
+        provisionalHighlightScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.provisionalHighlightScheduled = false
+            let isBody = self.layout == .document && self.model.effectiveLayout == .document
+            let view = self.activeMode == .scribe && !self.settings.scribeMath
+                ? (isBody ? self.documentBodyView : self.scribeTarget.flatMap { self.textViews[$0] }) : nil
+            if self.provisionalHighlightView !== view {
+                self.provisionalHighlightView?.setEditHighlight(nil)
+                self.scribeEditStart = nil
+            }
+            self.provisionalHighlightView = view
+            guard let view else { return }
+            let length = view.textStorage.length
+            let committed = self.scribeProvisional?.range.location
+                ?? (isBody ? min(self.scribeDocumentIndex ?? length, length) : length)
+            let caret = self.scribeProvisional.map { NSMaxRange($0.range) } ?? committed
+            if self.scribeEditStart.map({ $0 > committed }) ?? true { self.scribeEditStart = committed }
+            let start = self.scribeEditStart ?? committed
+            view.setEditHighlight(NSRange(location: start, length: max(0, caret - start)))
+        }
+    }
+
     /// The target block was made (silently, no undo) just to show provisional text.
     var scribeProvisionalMadeBlock = false
     /// Set by `CanvasScrollView`.
@@ -468,7 +519,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         // Tablet mode doesn't reliably register the window for touch delivery.
         // `forwardTouches` ignores them outside Tablet mode.
         allowedTouchTypes = [.indirect]
-        wantsRestingTouches = false
+        // Without these a finger the system starts calling resting just disappears, its lift included,
+        // and its dot would stay behind. `TabletInputSource` leaves resting contacts out itself.
+        wantsRestingTouches = true
     }
 
     @available(*, unavailable)
@@ -484,7 +537,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         appObservers.forEach { NotificationCenter.default.removeObserver($0) }
         if let resignKeyObserver { NotificationCenter.default.removeObserver(resignKeyObserver) }
         if let documentEventMonitor { NSEvent.removeMonitor(documentEventMonitor) }
-        if let modifierTapMonitor { NSEvent.removeMonitor(modifierTapMonitor) }
         documentSyncWork?.cancel()
         followLink?.invalidate()
         cancelMathEditorIdleRelease()
@@ -630,14 +682,36 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         cursorLock.onChange = { [weak self] in
             self?.writingPanel?.host?.writingWindow.ignoresMouseEvents = self?.cursorLock.isLocked ?? false
         }
-        // After the touch is processed: a math toggle swaps the input mode.
-        tabletSource.onZoneTap = { [weak self] zone in DispatchQueue.main.async { self?.scribeZoneTapped(zone) } }
-        // Ahead of menu key equivalents, so a ⌘ or ⌃ shortcut never counts as a lone tap.
-        modifierTapMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]
-        ) { [weak self] event in
-            if let self, event.window != nil, event.window === self.window { self.trackModifierTap(event) }
-            return event
+        // After the touch is processed: a zone tap can leave Writing mode.
+        tabletSource.onZoneTap = { [weak self] zone in
+            guard let self else { return }
+            // Read now, while it's the suggestion the finger was on.
+            let choices = self.writingPanel?.suggestionBar?.choices ?? []
+            let buttons = Self.buttonActions
+            if buttons.indices.contains(zone) {
+                DispatchQueue.main.async { self.performWritingAction(buttons[zone]) }
+            } else if choices.indices.contains(zone - buttons.count) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                DispatchQueue.main.async { self.writingPanel?.suggestionBar?.onSelect?(choices[zone - buttons.count]) }
+            }
+        }
+        tabletSource.onMultiTouch = { [weak self] in
+            // The dropped stroke held off the last letter's commit.
+            guard let self, !self.pendingLetter.isEmpty else { return }
+            self.scheduleLetterCommit()
+        }
+        tabletSource.onSwipe = { [weak self] swipe in
+            guard let action = self?.settings.writingSwipes[swipe] else { return }
+            DispatchQueue.main.async { self?.performWritingAction(action) }
+        }
+        settings.$writingSwipes.dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.updateScribeZones() } }
+            .store(in: &cancellables)
+        tabletSource.onActiveZoneChange = { [weak self] old, new in
+            self?.writingPanel?.activeZone = new
+            self?.writingPanel?.suggestionBar?.touchedChoice = new.map { $0 - Self.buttonActions.count }
+            // A tick for each choice the finger slides onto; landing and lifting have their own feedback.
+            if old != nil, new != nil { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         }
         settings.$writingAutoAdvance
             .removeDuplicates()
@@ -691,6 +765,17 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             .removeDuplicates()
             .sink { [weak self] in self?.penKeyMonitor.activation = $0 }
             .store(in: &cancellables)
+        settings.$writingAssistance.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.resetWritingAssistance()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.activeMode == .scribe, !self.settings.scribeMath,
+                          !self.writtenLetters.isEmpty else { return }
+                    self.scheduleWordCommit()
+                }
+            }
+            .store(in: &cancellables)
         // @Published emits on willSet: use the value passed, not `settings.inputMode`.
         settings.$inputMode.combineLatest(settings.$handwritingToText, settings.$scribeMath)
             .map { (CanvasSettings.effectiveMode($0, handwritingToText: $1, math: $2),
@@ -713,6 +798,16 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                 }
             }
             .store(in: &cancellables)
+        settings.$writingHand.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.activeMode.usesLetterCell else { return }
+                    self.commitPendingLetter(follow: false) // it was written against the old layout
+                    self.updateScribeZones()
+                    self.updateTabletMapping()
+                }
+            }
+            .store(in: &cancellables)
         settings.$defaultFontSize
             .removeDuplicates()
             .sink { [weak self] size in
@@ -721,6 +816,17 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                 self.textViews.values.forEach { $0.defaultFontSize = CGFloat(canonical) }
                 // Handwriting follows the font size, so the letter cell tracks it too.
                 self.writingCellHeightDidChange(CGFloat(canonical))
+            }
+            .store(in: &cancellables)
+
+        // The pen color is the text color too: picking one recolors the text being edited.
+        settings.$color
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] color in
+                guard let self else { return }
+                self.textViews.values.forEach { $0.textColor = color.nsColor }
+                if self.settings.isEditingText { self.activeEditView?.applyTextColor(color.nsColor) }
             }
             .store(in: &cancellables)
 
@@ -743,7 +849,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                     self.cancelGesture()
                     self.releaseInput(dropTablet: false)
                     self.tabletSource.touchesChanged([], timestamp: ProcessInfo.processInfo.systemUptime)
-                    NSCursor.arrow.set()
+                    if !CanvasRuntime.isHeadless { NSCursor.arrow.set() }
                 } else {
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
@@ -839,7 +945,10 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         activeSource?.activate(in: self)
         updateCursor()
         updateTrackingAreas()
-        if mode.usesLetterCell { enterWriting() }
+        if mode.usesLetterCell {
+            enterWriting()
+            if morph == nil { tabletSource.requireLift(at: ProcessInfo.processInfo.systemUptime) }
+        }
         if let morph {
             updateScribeZones()
             writingPanel?.finishMorph(morph)
@@ -857,6 +966,16 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             }
         }
         refreshTabletOverlay()
+    }
+
+    /// `p` (tablet world space) on screen, in CG global coordinates: inside the writing panel while
+    /// writing, otherwise on the canvas.
+    private func screenPoint(ofTabletPoint p: CGPoint) -> CGPoint? {
+        if activeMode.usesLetterCell, let panel = writingPanel, let w = panel.worldRect, w.width > 0, panel.window != nil {
+            let s = panel.bounds.width / w.width
+            return CursorLock.globalPoint(NSPoint(x: (p.x - w.minX) * s, y: (p.y - w.minY) * s), in: panel)
+        }
+        return CursorLock.globalPoint(worldToView(p), in: self)
     }
 
     /// Absolute modes lock the cursor, except in Toggle activation while the pen is toggled off.
@@ -886,7 +1005,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: $0)
                 .sink { [weak self] _ in
                     guard let self, !self.cursorLock.isLocked else { return }
-                    NSCursor.arrow.set()
+                    if !CanvasRuntime.isHeadless { NSCursor.arrow.set() }
                 }
         }
         // AppKit and the SwiftUI host reset the cursor on their own (to the arrow after a click, on
@@ -896,7 +1015,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         // cursorUpdate would be cheaper but private-behaviour dependent.
         if let cursorEnforcer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), cursorEnforcer, .commonModes) }
         cursorEnforcer = nil
-        guard let window else { return }
+        guard !CanvasRuntime.isHeadless, let window else { return }
         HostCursorHook.install(for: self, in: window)
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.applyCursor() }
@@ -981,7 +1100,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         var mapping = tabletSource.mapping
         if activeMode.usesLetterCell {
             guard let cell = writingCell else { return }
-            mapping.visibleWorldRect = cell.rect
+            // The panel shows the cell the trackpad maps to, so ink stays under the finger.
+            writingPanel?.cell = cell
+            mapping.visibleWorldRect = WritingLayout.trackpadRect(for: cell, hand: activeWritingHand)
             mapping.inset = 0
         } else {
             mapping.visibleWorldRect = worldRect(for: visibleRect)
@@ -1087,7 +1208,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             mathFunctionRun = []
         }
         toolController.strokeSink = { [weak self] in self?.writingStrokeFinished($0) }
-        writingPanel?.hoverPoint = nil
+        writingPanel?.hoverPoints = []
         writingPanel?.pendingStrokes = []
         writingPanel?.isHidden = false
         writingPanel?.cell = writingCell
@@ -1110,11 +1231,13 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         mathFunctionRun = []
         toolController.strokeSink = nil
         writingPanel?.isHidden = true
-        writingPanel?.hoverPoint = nil
+        writingPanel?.hoverPoints = []
     }
 
     private func tabletStateDidChange() {
         updateFriction()
+        // The pointer reappears where the finger last was, as if lifting a pen off a tablet.
+        if !CanvasRuntime.isHeadless, cursorLock.isLocked, let h = tabletSource.hoverPoint { cursorLock.releasePoint = screenPoint(ofTabletPoint: h) }
         if zonePenPending, tabletSource.hoverPoint == nil, !tabletSource.isDrawing {
             zonePenPending = false
             penKeyMonitor.engage()
@@ -1127,7 +1250,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             setWritingCell(cell)
         }
         // The system cursor is visible while unlocked; a second dot would duplicate it.
-        writingPanel?.hoverPoint = cursorLock.isLocked ? tabletSource.hoverPoint : nil
+        let fingers = cursorLock.isLocked ? tabletSource.multiTouches : []
+        writingPanel?.hoverPoints = cursorLock.isLocked && fingers.isEmpty ? tabletSource.hoverPoints : []
+        writingPanel?.showFingers(fingers)
         if !tabletSource.isDrawing, isMathWriteEnabled { updateTabletMapping() }
     }
 
@@ -1156,9 +1281,15 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             mathFunctionRun = []
         }
         writingCell = cell
-        writingPanel?.cell = cell
+        showUnmappedPanelCell(cell)
         updateTabletMapping()
         refreshTabletOverlay()
+    }
+
+    /// Trackpad input moves the panel only with its mapping (`updateTabletMapping`): while that is
+    /// frozen (a math symbol in progress) the panel waits too, or the ink slides under the finger.
+    private func showUnmappedPanelCell(_ cell: LetterCell) {
+        if !(activeMode.usesTabletInput && activeMode.usesLetterCell) { writingPanel?.cell = cell }
     }
 
     /// A deliberate move: store the cell and follow it.
@@ -1245,6 +1376,13 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }?.id
     }
 
+    /// Pending ink the panel shows: unreadable math ink fades out there (it stays pending, so the
+    /// next stroke can still complete it).
+    private var panelPendingStrokes: [Stroke] {
+        let unresolved = Set(unresolvedMathStrokes.map(\.id))
+        return pendingLetter.filter { !unresolved.contains($0.id) }
+    }
+
     func writingStrokeFinished(_ stroke: Stroke) {
         // A stroke away from the rejected ink is a fresh attempt: drop the stale strokes so
         // they can't keep failing (and blocking) everything written after them. Writing
@@ -1259,7 +1397,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         let now = CACurrentMediaTime()
         pendingLetterTimes = (pendingLetterTimes?.start ?? now - (stroke.points.last?.t ?? 0), now)
         setNeedsDisplay(world: stroke.bounds)
-        writingPanel?.pendingStrokes = pendingLetter
+        writingPanel?.pendingStrokes = panelPendingStrokes
         scheduleLetterCommit()
     }
 
@@ -1297,7 +1435,13 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         guard !pendingLetter.isEmpty, !tabletSource.isDrawing || atStrokeStart,
               let before = writingCell else { return }
         guard !isMathWriteEnabled || unresolvedMathStrokes.isEmpty || retryUnresolvedMath else { return }
-        if retryUnresolvedMath { unresolvedMathStrokes = [] }
+        let staleStrokes = retryUnresolvedMath ? unresolvedMathStrokes : []
+        if retryUnresolvedMath {
+            unresolvedMathStrokes = []
+            wideFunctionRequest = nil
+            // A failed retry sets a fresh warning. A successful one must reveal the candidates.
+            writingPanel?.suggestionBar?.message = nil
+        }
         let originalStrokes = pendingLetter
         let times = pendingLetterTimes
         let reopenedID = pendingMathReopenedID
@@ -1316,28 +1460,54 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         if tidyMath {
             if activeMode == .scribe { beginMathRecognitionGroup() }
             defer { if activeMode == .scribe { endMathRecognitionGroup() } }
-            if let reopenedID, writtenLetters.contains(where: { $0.id == reopenedID && !$0.isFunction }) {
+            // Ink centred right of the reopened symbol is the next symbol (a digit after `·` or `.`),
+            // not a stroke completing it.
+            if let reopenedID, let reopened = writtenLetters.first(where: { $0.id == reopenedID && !$0.isFunction }),
+               WritingLayout.letterExtent(originalStrokes).midX <= reopened.extent.maxX {
                 recommitMathLetter(reopenedID, adding: originalStrokes)
                 mathCursorOwnsPlacement = false
                 syncMathRowState()
                 return
             }
             // Quickly written neighbours arrive as one pending group; split them first.
-            let groups = segmentMathStrokes(originalStrokes)
+            // Ink centred right of rejected ink is the next symbol, not its missing half: keep it
+            // apart, and drop the rejected ink if it fails again so it can't block what follows.
+            let staleIDs = Set(staleStrokes.map(\.id))
+            let fresh = originalStrokes.filter { !staleIDs.contains($0.id) }
+            let followsStale = !staleStrokes.isEmpty && !fresh.isEmpty
+                && WritingLayout.letterExtent(fresh).midX > WritingLayout.letterExtent(staleStrokes).maxX
+            let groups = followsStale ? [staleStrokes] + segmentMathStrokes(fresh) : segmentMathStrokes(originalStrokes)
             for (index, group) in groups.enumerated() {
                 guard commitMathLetter(group, originalExtent: WritingLayout.letterExtent(group),
                                  before: index == 0 ? before : (writingCell ?? before),
                                  beforeLineStats: mathLineStats, beforeResolverStats: mathResolverStats,
                                  beforePreviousSymbol: mathPreviousSymbol, times: times, follow: follow) else {
+                    if followsStale, index == 0 {
+                        clearUnresolvedMathInput()
+                        continue
+                    }
                     let pending = groups[index...].flatMap { $0 }
                     unresolvedMathStrokes = pending
                     pendingLetter = pending
-                    writingPanel?.pendingStrokes = pending
+                    writingPanel?.pendingStrokes = panelPendingStrokes
                     return
                 }
             }
             mathCursorOwnsPlacement = false
             return
+        }
+
+        // Text writing: quickly written neighbours arrive as one pending group; split them like math.
+        if activeMode == .scribe, usesInHouseScribe, originalStrokes.count > 1 {
+            let groups = segmentTextStrokes(originalStrokes)
+            if groups.count > 1 {
+                for group in groups {
+                    pendingLetter = group
+                    pendingLetterTimes = times
+                    commitPendingLetter(follow: follow)
+                }
+                return
+            }
         }
 
         var cell = before
@@ -1352,6 +1522,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }
         if activeMode == .scribe {
             writtenLetters.append(WrittenLetter(id: UUID(), ids: [], before: before, after: cell,
+                                                originalStrokes: originalStrokes, extent: extent,
                                                 strokes: strokes, start: times?.start ?? 0,
                                                 end: times?.end ?? 0))
             writingPanel?.bufferedStrokes = writtenLetters.flatMap(\.strokes)
@@ -1368,12 +1539,25 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private func segmentMathStrokes(_ strokes: [Stroke]) -> [[Stroke]] {
         let height = mathResolverStats?.medianHeight ?? mathLineStats?.medianHeight
             ?? max(WritingLayout.letterExtent(strokes).height, 0.4 * (writingCell?.height ?? 32))
+        // Junk is not a symbol: a merged blob read as junk must not win.
         return MathStrokeSegmenter.segment(strokes, normalHeight: height) { group in
             let context = SymbolResolver.Context(medianHeight: mathResolverStats?.medianHeight,
                                                  baseline: mathResolverStats?.baseline, mode: .math,
                                                  previousSymbol: mathPreviousSymbol)
             return mathGlyphClassifier.labelLikelihoods(strokes: group, bounds: WritingLayout.letterExtent(group),
-                                                        context: context).values.max() ?? 0
+                                                        context: context).filter { $0.key != "<unk>" }.values.max() ?? 0
+        }
+    }
+
+    /// Group pending text strokes into letters, scored by the text reading (see `MathStrokeSegmenter`).
+    private func segmentTextStrokes(_ strokes: [Stroke]) -> [[Stroke]] {
+        guard let cell = writingCell else { return [strokes] }
+        let context = scribeTextContext(cell)
+        // Segmenter's normal height is a body glyph: the lowercase band.
+        let height = (WritingLayout.textBaseline - WritingLayout.textMidLine) * cell.height
+        return MathStrokeSegmenter.segment(strokes, normalHeight: height) { group in
+            Self.textLikelihoods(mathGlyphClassifier.labelLikelihoods(
+                strokes: group, bounds: WritingLayout.letterExtent(group, includeWidth: false), context: context)).values.max() ?? 0
         }
     }
 
@@ -1386,9 +1570,13 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         let context = SymbolResolver.Context(medianHeight: mathResolverStats?.medianHeight,
                                              baseline: mathResolverStats?.baseline, mode: .math,
                                              previousSymbol: mathPreviousSymbol)
-        let likelihoods = mathGlyphClassifier.labelLikelihoods(strokes: originalStrokes,
-                                                                bounds: originalExtent, context: context)
-        let bestLabel = mathBestLabel(in: likelihoods)
+        let rawLikelihoods = mathGlyphClassifier.labelLikelihoods(strokes: originalStrokes, bounds: originalExtent,
+                                                                  context: context)
+        // Structure slots (limits, fractions) are written smaller than the body band, like scripts.
+        let likelihoods = cellShapeWeighted(rawLikelihoods, strokes: originalStrokes, cell: before,
+                                            inScriptLane: mathCursorOwnsPlacement
+                                                || (mathLanes.last.map { $0 != .body } ?? false))
+        let bestLabel = Self.mathBestLabel(in: likelihoods)
         var row = activeMathRow(createAt: before)
         let letterID = UUID()
         let insertionIndex = mathCursorOwnsPlacement
@@ -1418,13 +1606,14 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         let isClearSlash = bestLabel == "/" && likelihoods["/", default: 0] >= Self.mathClearSlashLikelihood
         let decodedBest: String? = isClearSlash ? "/" : {
             guard let index, let marginals = decoded?.marginals, marginals.indices.contains(index) else { return nil }
-            return mathBestLabel(in: marginals[index])
+            return Self.mathBestLabel(in: marginals[index])
         }()
         let normalHeight = mathResolverStats?.medianHeight ?? mathLineStats?.medianHeight
             ?? max(originalExtent.height, 0.4 * before.height)
         let isWideBlob = originalStrokes.count > 1 && originalExtent.width > 1.6 * normalHeight
+        let posterior = index.flatMap { i in decoded?.marginals.indices.contains(i) == true ? decoded?.marginals[i] : nil }
         let displayed = isWideBlob ? nil : isClearSlash ? "/" : substitution?.label
-            ?? mathCommitLabel(index.flatMap { i in decoded?.marginals.indices.contains(i) == true ? decoded?.marginals[i] : nil })
+            ?? Self.mathCommitLabel(posterior, likelihoods: likelihoods)
         let slashMarginal: Double? = {
             if displayed == "/", let marginal = substitution?.marginal { return marginal }
             // A raw `/` best guess is kept as a slash even when the decoder ranks something else first.
@@ -1438,6 +1627,24 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                                   label: geometryLabel, kind: mathKind(for: geometryLabel) ?? "")
         // Ink that stays in an open lane is script ink too, for row and line statistics.
         let recordRole = role == .inherit ? (mathLanes.last ?? .inherit) : role
+        #if DEBUG
+        let ys = originalStrokes.flatMap { $0.points.map { CGFloat($0.y) } }
+        MathRecognitionLog.record(strokeCount: originalStrokes.count, extent: originalExtent, likelihoods: likelihoods,
+                                  decodedBest: decodedBest, displayed: displayed,
+                                  role: String(describing: recordRole), revisions: [], extra: [
+                                      "event": "commit",
+                                      "raw": MathRecognitionLog.top5(rawLikelihoods),
+                                      "posterior": MathRecognitionLog.top5(posterior ?? [:]),
+                                      "wideBlob": isWideBlob,
+                                      "cellTop": (((ys.min() ?? 0) - before.top) / before.height).rounded4,
+                                      "cellBottom": (((ys.max() ?? 0) - before.top) / before.height).rounded4,
+                                      "lane": mathLanes.last.map { String(describing: $0) } ?? "none",
+                                      // Ink in cell units (0 = cell top/left), to replay misreads offline.
+                                      "points": originalStrokes.map { stroke in stroke.points.map { point in
+                                          [((CGFloat(point.x) - before.cursorX) / before.height).rounded4,
+                                           ((CGFloat(point.y) - before.top) / before.height).rounded4] } },
+                                  ])
+        #endif
 
         // A `/` the decoder ranks first commits (and forms a fraction) at any posterior.
         let accepted = displayed != nil || slashMarginal != nil
@@ -1448,8 +1655,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                 transform: row.transform), in: mathFractionRoot ?? row)
             unresolvedMathStrokes = originalStrokes
             pendingLetter = originalStrokes
-            writingPanel?.pendingStrokes = originalStrokes
-            writingPanel?.previewPill?.message = "Unreadable symbol"
+            writingPanel?.pendingStrokes = panelPendingStrokes
+            writingPanel?.suggestionBar?.message = "Unreadable symbol"
             if isWideBlob, MathFunctionNames.canRecognize([likelihoods], isBlob: true) {
                 recognizeWideMathFunction(originalStrokes, extent: originalExtent,
                                           likelihoods: likelihoods, before: before,
@@ -1462,9 +1669,14 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             return false
         }
 
-        let advance = max(LetterCell.letterGap * before.height, 0.65 * before.height)
+        // Next cell: writing at the same trackpad spot lands just after this symbol's ink. Measured
+        // against the cell the trackpad maps to, which stays put while symbols are written quickly.
+        let mapped = WritingLayout.worldRect(ofZone: WritingLayout.writingArea(for: activeWritingHand),
+                                             in: tabletSource.mapping.visibleWorldRect)
+        let isMapped = abs(mapped.height - before.size.height) < 0.01
+        let writtenAt = originalExtent.minX - (isMapped ? mapped.minX : before.cursorX)
         var cell = before
-        cell.cursorX += advance
+        cell.cursorX = originalExtent.maxX + LetterCell.letterGap * before.height - writtenAt
         if activeMathFractionLocation() == nil { cell.wrap(at: writingRightLimit) }
         let record = WrittenLetter(id: letterID, ids: [], before: before, after: cell,
                                    originalStrokes: originalStrokes, likelihoods: likelihoods,
@@ -1529,15 +1741,25 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                                disabledLabels: config.disabledLabels, tauFill: config.tauFill)
     }
 
-    private func mathBestLabel(in likelihoods: [String: Double]) -> String? {
-        guard let label = likelihoods.max(by: { $0.value < $1.value })?.key, label != "<unk>" else { return nil }
+    private static func mathBestLabel(in likelihoods: [String: Double]) -> String? {
+        // Prefer lowercase for an exact case tie, independent of dictionary iteration.
+        guard let label = likelihoods.max(by: {
+            $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value
+        })?.key, label != "<unk>" else { return nil }
         return label
     }
 
-    /// MathLive can't hold ink, so an unsubstituted symbol still commits its best guess (disabled labels included).
-    private func mathCommitLabel(_ marginals: [String: Double]?) -> String? {
-        guard let marginals, let label = mathBestLabel(in: marginals),
-              marginals[label, default: 0] >= Self.mathCommitMinimumMarginal else { return nil }
+    /// The decoder selects case, but a shared glyph class can be very certain
+    /// even when neither spelling clears 50%. Only rescue a strong visual match
+    /// when the decoder also ranks that letter first. Never pool digits or junk.
+    static func mathCommitLabel(_ marginals: [String: Double]?, likelihoods: [String: Double]) -> String? {
+        guard let marginals, let label = mathBestLabel(in: marginals) else { return nil }
+        if marginals[label, default: 0] >= mathCommitMinimumMarginal { return label }
+        // Clear ink the context merely splits between look-alikes (0 vs o after `.`) is still readable.
+        if likelihoods[label, default: 0] >= 0.8 { return label }
+        guard let glyph = MathVocabulary.bundled?.classes.first(where: { $0.labels.contains(label) }),
+              glyph.labels.count == 2, glyph.labels.allSatisfy({ $0.lowercased() == label.lowercased() }),
+              glyph.labels.reduce(0.0, { $0 + likelihoods[$1, default: 0] }) >= 0.8 else { return nil }
         return label
     }
 
@@ -1557,25 +1779,30 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         return entry?.latex.first
     }
 
-    /// Math: the model's top guesses for the last symbol, shown in the pill; picking one swaps it in.
+    /// The model's top guesses for the last letter or symbol, shown along the panel's top edge; picking one swaps it in.
+    /// Text and math work the same way.
     private func refreshMathCandidates() {
-        guard let pill = writingPanel?.previewPill else { return }
-        pill.onSelect = { [weak self] label in
-            guard let self, let id = self.writtenLetters.last?.id else { return }
-            self.applyMathRevision(label, to: id)
+        guard let bar = writingPanel?.suggestionBar else { return }
+        bar.onChoicesChange = { [weak self] in self?.updateButtonZones() }
+        let textPicks = activeMode == .scribe && !settings.scribeMath && usesInHouseScribe
+        bar.onSelect = { [weak self] label in
+            guard let self else { return }
+            guard let id = self.writtenLetters.last?.id else { return self.replaceTypedLetter(with: label) }
+            if textPicks { self.pickScribeLetter(label, id: id) } else { self.applyMathRevision(label, to: id) }
         }
-        guard isMathWriteEnabled, let last = writtenLetters.last, last.id != dismissedCandidateID,
-              pendingLetter.isEmpty, !last.isWideMathBlob, !last.isFunction, !last.isFractionSlash else {
-            pill.candidates = []
+        guard isMathWriteEnabled || textPicks,
+              let last = writtenLetters.last ?? (textPicks ? typedLetter?.letter : nil), last.id != dismissedCandidateID,
+              pendingLetter.isEmpty, !tabletSource.isDrawing, !last.isWideMathBlob, !last.isFunction, !last.isFractionSlash else {
+            bar.candidates = []
             return
         }
         let ranked = last.likelihoods.sorted { $0.value > $1.value }
         let floor = (ranked.first?.value ?? 0) * 0.02
-        let options = ranked.lazy.filter { $0.value >= floor && self.mathLatex(for: $0.key) != nil }
-            .prefix(4).map(\.key)
+        let options = ranked.lazy.filter {
+            $0.value >= floor && (textPicks ? $0.key != "<unk>" : self.mathLatex(for: $0.key) != nil)
+        }.prefix(4).map(\.key)
         // A lone guess has nothing to choose between: stay blank.
-        pill.candidates = options.count > 1 ? Array(options) : []
-        pill.current = last.displayed
+        bar.candidates = options.count > 1 ? Array(options) : []
     }
 
     func clearUnresolvedMathInput() {
@@ -1586,7 +1813,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         pendingLetterTimes = nil
         pendingMathReopenedID = nil
         writingPanel?.pendingStrokes = []
-        writingPanel?.previewPill?.message = nil
+        writingPanel?.suggestionBar?.message = nil
     }
 
     func invalidateMathRecognitionHistory() {
@@ -2031,7 +2258,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private func syncMathRowState() {
         guard let rowID = mathActiveRowID, let row = mathRow(id: rowID, in: mathFractionRoot) else { return }
         writingCell = row.cell
-        writingPanel?.cell = row.cell
+        showUnmappedPanelCell(row.cell)
         mathLineStats = MathInkTidy.LineStats(heights: row.lineStats.heights, bottoms: row.lineStats.bottoms)
         mathResolverStats = MathInkTidy.LineStats(heights: row.resolverStats.heights, bottoms: row.resolverStats.bottoms)
         updateTabletMapping()
@@ -2061,6 +2288,21 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     }
 
     /// The old ink and the new mark are replaced atomically by the enclosing commit's undo group.
+    /// Cell-geometry checks the size-normalised model cannot make: a straight upright stroke is 1,
+    /// g/q vs 9 by the lower guide (body lane only), and 0 vs o by shape and height.
+    private func cellShapeWeighted(_ likelihoods: [String: Double], strokes: [Stroke],
+                                   cell: LetterCell, inScriptLane: Bool) -> [String: Double] {
+        let points = strokes.flatMap(\.points)
+        let ys = points.map { CGFloat($0.y) }, xs = points.map { CGFloat($0.x) }
+        let straight = MathScript.straightStrokeWeighted(likelihoods, strokes: strokes.map { $0.points.map(\.cgPoint) },
+                                                         cell: cell)
+        let descended = inScriptLane ? straight : MathScript.descenderWeighted(straight, ys: ys, cell: cell)
+        // Raw point box (no stroke width), matching how the cut-offs were measured.
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return descended }
+        return MathScript.ringWeighted(descended, extent: CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY),
+                                       cell: cell, inScriptLane: inScriptLane)
+    }
+
     private func recommitMathLetter(_ id: UUID, adding strokes: [Stroke]) {
         guard let index = writtenLetters.firstIndex(where: { $0.id == id }) else { return }
         var record = writtenLetters[index]
@@ -2079,17 +2321,19 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         let context = SymbolResolver.Context(medianHeight: record.beforeResolverStats?.medianHeight,
                                              baseline: record.beforeResolverStats?.baseline,
                                              mode: .math, previousSymbol: record.beforePreviousSymbol)
-        record.likelihoods = mathGlyphClassifier.labelLikelihoods(strokes: record.originalStrokes,
-                                                                 bounds: extent, context: context)
+        record.likelihoods = cellShapeWeighted(
+            mathGlyphClassifier.labelLikelihoods(strokes: record.originalStrokes, bounds: extent, context: context),
+            strokes: record.originalStrokes, cell: record.before,
+            inScriptLane: record.role == .superscript || record.role == .subscript)
         if let root = mathFractionRoot {
             let flattened = decoderTokens(in: root, candidateID: id, candidateLikelihoods: record.likelihoods)
             if let token = flattened.letterIndices[id] {
                 let result = mathDecoder?.decode(flattened.symbols, newestIndex: token, revisionIndices: [])
                 record.displayed = record.isWideMathBlob ? nil
-                    : result?.substitution?.label ?? mathCommitLabel(result?.marginals[token])
+                    : result?.substitution?.label ?? Self.mathCommitLabel(result?.marginals[token], likelihoods: record.likelihoods)
                 record.structuralLabel = record.displayed
-                    ?? result.flatMap { mathBestLabel(in: $0.marginals[token]) }
-                    ?? mathBestLabel(in: record.likelihoods)
+                    ?? result.flatMap { Self.mathBestLabel(in: $0.marginals[token]) }
+                    ?? Self.mathBestLabel(in: record.likelihoods)
             }
         }
         #if DEBUG
@@ -2165,6 +2409,15 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         activeMode = .scribe
         scribeMathWasActive = true
     }
+
+    func useScribeTextForTesting() {
+        settings.scribeMath = false
+        activeMode = .scribe
+        scribeMathWasActive = false
+    }
+
+    func scribeWordSpaceForTesting() { scribeWordBoundary() }
+    func commitScribeLineForTesting() { commitScribeWord() }
     #endif
 
     static let mathCommitMinimumMarginal = 0.5
@@ -2200,9 +2453,14 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                                         slash: MathFraction.Letter?, slashIndex: Int?,
                                         slashRecord: WrittenLetter?, trigger: String) -> Bool {
         let removed = Set(operand.removedParenthesisIDs)
-        let numeratorItems = parent.items[operand.range].filter { item in
+        var numeratorItems = parent.items[operand.range].filter { item in
             guard case .letter(let letter) = item else { return true }
             return !removed.contains(letter.id)
+        }
+        // The stripped group's auto closer is gone; its mark must not reopen depth in the numerator.
+        if operand.removedParenthesisIDs.count == 1, case .letter(var last) = numeratorItems.last {
+            last.closesGroup = false
+            numeratorItems[numeratorItems.count - 1] = .letter(last)
         }
         let operandIDs = numeratorItems.flatMap(\.letterIDs)
         guard insertMathFraction(operandIDs: operandIDs,
@@ -2444,7 +2702,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         guard let restart else {
             if let rowID = mathActiveRowID, let row = mathRow(id: rowID, in: mathFractionRoot) {
                 writingCell = row.cell
-                writingPanel?.cell = row.cell
+                showUnmappedPanelCell(row.cell)
+                updateTabletMapping()
             }
             return
         }
@@ -2501,8 +2760,10 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         if activeMode.usesLetterCell, [Self.deleteKeyCode, Self.leftArrowKeyCode, Self.rightArrowKeyCode, Self.upArrowKeyCode,
                                        Self.downArrowKeyCode, Self.returnKeyCode, Self.enterKeyCode, Self.tabKeyCode,
                                        PenKeyMonitor.spaceKeyCode].contains(code) {
-            dismissedCandidateID = writtenLetters.last?.id
-            refreshMathCandidates()
+            // Ending a word or line leaves its last letter correctable; an equation closes on Return.
+            let keeps = [Self.tabKeyCode, PenKeyMonitor.spaceKeyCode]
+                + (settings.scribeMath ? [] : [Self.rightArrowKeyCode, Self.returnKeyCode, Self.enterKeyCode])
+            if activeMode != .scribe || !keeps.contains(code) { dismissSuggestions() }
         }
         if activeMode == .scribe, settings.scribeMath {
             guard !tabletSource.isDrawing else { return true }
@@ -2626,7 +2887,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                 scribeDocumentIndex = range.location + max(0, delta)
             }
         }
-        scribePolishToken += 1
+        resetWritingAssistance()
         if activeMode == .scribe {
             scribeQueue = ScribeQueue()
             scribeLiveGeneration += 1
@@ -2637,9 +2898,16 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }
     }
 
-    private func enterScribe() {
-        scribeEntryOrigin = enclosingScrollView?.contentView.bounds.origin
+    private func resetWritingAssistance() {
+        scribePolishToken += 1
+        scribePolishWork?.cancel()
+        assistedTail = ""
         scribeLocks = []
+    }
+
+    private func enterScribe() {
+        resetWritingAssistance()
+        scribeEntryOrigin = enclosingScrollView?.contentView.bounds.origin
         let isDocumentBody = layout == .document && model.effectiveLayout == .document
         let documentIndex: Int? = isDocumentBody ? {
             guard let view = documentBodyView else { return nil }
@@ -2674,8 +2942,10 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         if !settings.unifyScribeWidth {
             settings.width = Self.clampWidth(settings.scribeDefaultWidth)
         }
-        if Self.sentencePolishEnabled, settings.scribeSentencePolish { scribePolisher?.prewarm() }
-        scribeLexicon.personalNames = ScribeSegmenter.personalNames(in: model.textBlocks.map { $0.attributedString.string })
+        if settings.writingAssistance != .off && !settings.scribeMath {
+            if settings.writingAssistance == .full { scribePolisher?.prewarm() }
+            scribeLexicon.personalNames = ScribeSegmenter.personalNames(in: model.textBlocks.map { $0.attributedString.string })
+        }
         let origin = WritingLayout.scribeOrigin
         writingCell = LetterCell(margin: origin, top: origin, height: CGFloat(settings.writingLineHeight),
                                  deviceAspect: tabletSource.mapping.deviceAspect)
@@ -2684,10 +2954,10 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         mathLanes = []
         toolController.strokeSink = { [weak self] in self?.writingStrokeFinished($0) }
         if let panel = writingPanel {
-            panel.hoverPoint = nil
+            panel.hoverPoints = []
             panel.pendingStrokes = []
             panel.bufferedStrokes = []
-            panel.previewPill?.message = nil
+            panel.suggestionBar?.message = nil
             panel.isScribe = true
             panel.isHidden = false
             panel.cell = writingCell
@@ -2718,8 +2988,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     private func panelRestoreMathInput() {
         writingPanel?.cell = writingCell
-        writingPanel?.pendingStrokes = pendingLetter
-        if !unresolvedMathStrokes.isEmpty { writingPanel?.previewPill?.message = "Unreadable symbol" }
+        writingPanel?.pendingStrokes = panelPendingStrokes
+        if !unresolvedMathStrokes.isEmpty { writingPanel?.suggestionBar?.message = "Unreadable symbol" }
     }
 
     /// The equation the Scribe caret sits in or next to: the one at the caret, else the one
@@ -2756,24 +3026,25 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     private func leaveScribe() {
         let caret = scribeCaretRect
-        defer { restoreScrollAfterScribe(caret: caret) }
+        defer { restoreScrollAfterScribe(caret: caret); scheduleProvisionalHighlight() }
         if settings.scribeMath {
             commitPendingLetter(follow: false)
             finishMathEquation(insertNewline: false)
             suspendedMathInput = (writingCell, writtenLetters, pendingLetter, mathWrapSnapshot(), activeEquationID)
         } else { commitScribeWord() }
+        dismissSuggestions()
         discardEquationTextSelection()
         wordWork?.cancel()
         wordWork = nil
         toolController.strokeSink = nil
         if let panel = writingPanel {
             panel.isHidden = true
-            panel.hoverPoint = nil
+            panel.hoverPoints = []
             panel.isScribe = false
             panel.bufferedStrokes = []
-            panel.previewPill?.context = nil
-            panel.previewPill?.preview = nil
-            panel.previewPill?.message = nil
+            panel.suggestionBar?.context = nil
+            panel.suggestionBar?.preview = nil
+            panel.suggestionBar?.message = nil
         }
         if let stash = stashedWriting {
             writingCell = stash.cell
@@ -2788,29 +3059,20 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         scribeCaretBlink = nil
     }
 
-    /// Math is a recognition variant at the current Scribe target.
-    func toggleScribeMath() {
-        guard scribeZonesOn, activeMode.usesLetterCell else { return }
-        let math = !settings.scribeMath
-        prepareScribeMathVariant(math)
-        settings.scribeMath = math
-        updateScribeZones()
-        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-    }
-
     private var scribeMathWasActive = false
     private var suspendedMathInput: (cell: LetterCell?, letters: [WrittenLetter], pending: [Stroke], snapshot: MathWrapSnapshot, equationID: UUID?)?
 
     private func prepareScribeMathVariant(_ math: Bool) {
         guard math != scribeMathWasActive else { return }
+        defer { scheduleProvisionalHighlight() }
         if math {
             if activeMode == .scribe { commitScribeWord() }
+            dismissSuggestions()
             scribeLiveGeneration += 1
             scribeLiveRunning = false
             scribeLiveResult = nil
             scribeLiveDirty = false
-            scribePolishToken += 1
-            scribePolishWork?.cancel()
+            resetWritingAssistance()
             setScribeProvisional(nil)
             writtenLetters = []
             if let saved = suspendedMathInput {
@@ -2834,37 +3096,64 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             writtenLetters = []
             writingPanel?.pendingStrokes = []
             writingPanel?.bufferedStrokes = []
-            writingPanel?.previewPill?.message = nil
+            writingPanel?.suggestionBar?.message = nil
         }
         scribeMathWasActive = math
+    }
+
+    /// The layout in use: without buttons to make room for, the area is the whole trackpad.
+    private var activeWritingHand: WritingHand {
+        scribeZonesOn && activeMode.usesLetterCell ? settings.writingHand : .center
     }
 
     /// Arms the trackpad zones and the panel's buttons for the current mode.
     private func updateScribeZones() {
         let on = scribeZonesOn && activeMode.usesLetterCell
-        tabletSource.buttonZones = on ? WritingLayout.scribeZones : []
+        updateButtonZones()
+        tabletSource.swipes = on ? Set(settings.writingSwipes.filter { $0.value != .none }.keys) : []
+        writingPanel?.hand = activeWritingHand
         writingPanel?.showsZones = on
         writingPanel?.mathOn = settings.scribeMath
     }
 
-    private func scribeZoneTapped(_ zone: Int) {
+    /// The buttons, then the suggestions showing. Those give way while a letter is being written, so
+    /// its next stroke can start as high as it likes.
+    private func updateButtonZones() {
+        guard scribeZonesOn, activeMode.usesLetterCell else { return tabletSource.buttonZones = [] }
+        let count = pendingLetter.isEmpty ? writingPanel?.suggestionBar?.choices.count ?? 0 : 0
+        tabletSource.buttonZones = WritingLayout.scribeZones(for: activeWritingHand)
+            + WritingLayout.suggestionCells(count, in: WritingLayout.suggestionStrip(for: activeWritingHand))
+    }
+
+    /// What the buttons do, in `WritingLayout.scribeZones` order.
+    private static let buttonActions: [WritingAction] = [.space, .close]
+
+    private func performWritingAction(_ action: WritingAction) {
         guard scribeZonesOn, activeMode.usesLetterCell, !tabletSource.isDrawing else { return }
-        writingPanel?.flashEdge(zone)
-        switch zone {
-        case 0:
-            // Slide past the letter being written; with none, end the word.
+        #if DEBUG
+        TrackpadLog.write(["event": "command", "action": action.rawValue, "dots": writingPanel?.hoverPoints.count ?? 0, "locked": cursorLock.isLocked])
+        #endif
+        if let zone = Self.buttonActions.firstIndex(of: action) { writingPanel?.flashEdge(zone) }
+        switch action {
+        case .none:
+            break
+        case .space:
+            // Slide past the letter being written; with none, end the word. Text writing with
+            // auto-advance does both at once: the letter would have committed by itself anyway.
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             if !pendingLetter.isEmpty {
                 commitPendingLetter(follow: true, retryUnresolvedMath: !unresolvedMathStrokes.isEmpty)
-            } else if activeMode == .scribe, settings.scribeMath {
+                guard settings.writingAutoAdvance, !settings.scribeMath else { break }
+            }
+            if activeMode == .scribe, settings.scribeMath {
                 navigateMathEquation("spaceAdvance")
             } else if activeMode == .scribe {
                 scribeWordBoundary()
             } else {
                 writeWordSpace()
             }
-        default:
-            // Left edge: the same as the Delete key.
+        case .delete:
+            // The same as the Delete key.
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             if activeMode == .scribe, settings.scribeMath, pendingLetter.isEmpty, activeEquationEditor != nil {
                 navigateMathEquation("delete")
@@ -2873,42 +3162,46 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             } else {
                 deleteLastLetter()
             }
+        case .newLine:
+            // The same as the Return key.
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: window?.windowNumber ?? 0, context: nil,
+                                            characters: "\r", charactersIgnoringModifiers: "\r",
+                                            isARepeat: false, keyCode: Self.returnKeyCode) {
+                _ = handleWritingKey(event)
+            }
+        case .toggleMath:
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            settings.scribeMath.toggle()
+        case .close:
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            settings.toggleWritingMode()
         }
     }
 
-    /// Scribe / math: pause or resume the letter auto-commit. A lone Command tap lands here.
-    func toggleWritingAutoAdvance() {
-        guard scribeZonesOn, activeMode.usesLetterCell else { return }
-        settings.writingAutoAdvance.toggle()
-        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-    }
-
-    /// Tracks a lone Control or Command press and release (see `modifierTap`).
-    private func trackModifierTap(_ event: NSEvent) {
-        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
-        guard event.type == .flagsChanged else { modifierTap = nil; return }
-        // ponytail: Command tap (auto-advance pause) disabled; add `|| flags == .command` and the else branch back to restore.
-        if modifierTap == nil, flags == .control {
-            modifierTap = (flags, event.timestamp)
-            return
-        }
-        defer { modifierTap = nil }
-        guard flags.isEmpty, let tap = modifierTap, event.timestamp - tap.time <= 0.4 else { return }
-        if tap.flags == .control { toggleScribeMath() } // else { toggleWritingAutoAdvance() }
-    }
-
-    private func formattedScribePhrase(_ raw: String, pauses: [Double]?) -> String {
+    private func formattedScribePhrase(_ raw: String, pauses: [Double]?, picked: Set<Int>, committing: Bool) -> String {
+        guard settings.writingAssistance != .off else { return raw }
+        let before: String, following: String
         if layout == .document, model.effectiveLayout == .document, let view = documentBodyView {
             let string = view.textStorage.string as NSString
             let index = min(max(scribeDocumentIndex ?? string.length, 0), string.length)
-            let context = ScribePolish.context(from: string.substring(to: index))
-            return ScribeText.formattedPhrase(raw: raw, context: context,
-                                              following: string.substring(from: index),
-                                              lexicon: scribeLexicon, pauses: pauses)
+            before = string.substring(to: index)
+            following = string.substring(from: index)
+        } else {
+            before = scribeTarget.flatMap { model.textBlock(id: $0) }?.attributedString.string ?? ""
+            following = ""
         }
-        let context = scribeTarget.flatMap { model.textBlock(id: $0) }?.attributedString.string ?? ""
-        return ScribeText.formattedPhrase(raw: raw, context: ScribePolish.context(from: context),
-                                          lexicon: scribeLexicon, pauses: pauses)
+        let context = ScribePolish.context(from: before)
+        var phrase = settings.writingAssistance == .spaces
+            ? ScribeText.spacedPhrase(raw: raw, context: context, lexicon: scribeLexicon, pauses: pauses,
+                                      picked: picked, capitalizes: settings.autoCapitalize)
+            : ScribeText.formattedPhrase(raw: raw, context: context, lexicon: scribeLexicon, pauses: pauses, picked: picked,
+                                         autocorrect: committing ? ScribePolish.systemAutocorrect : nil)
+        if before == scribeTextAfterDelete, phrase.first == " " { phrase.removeFirst() }
+        let spaced = raw.last?.isWhitespace == true && phrase.last?.isWhitespace != true ? phrase + " " : phrase
+        return spaced + ScribeText.separator(after: spaced, before: following)
     }
 
     /// Show the buffered line, recognize it live, and restart (or stop) its idle timer.
@@ -2922,10 +3215,16 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             setScribeProvisional(nil)
             return
         }
-        requestScribeLive()
+        if usesInHouseScribe {
+            relabelScribeLine()
+            setScribeProvisional(scribeLineText() + scribeTrailingSpace)
+        } else {
+            requestScribeLive()
+        }
         let work = DispatchWorkItem { [weak self] in self?.commitScribeWord() }
         wordWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + WritingLayout.scribePhraseDelay, execute: work)
+        let delay = settings.writingAssistance == .spaces ? WritingLayout.scribeSpacesPhraseDelay : WritingLayout.scribePhraseDelay
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Recognize the line's strokes so far. Never more than one request in flight: asking
@@ -2961,6 +3260,11 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }
     }
 
+    /// Puts the text line still being written into the note, before it is saved or closed.
+    public func commitOpenScribeLine() {
+        if activeMode == .scribe, !settings.scribeMath { commitScribeWord() }
+    }
+
     /// Clear the panel at once and queue the buffered line; its text is the live result when that
     /// covers every stroke, else one fresh recognition.
     @discardableResult
@@ -2969,16 +3273,26 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         wordWork = nil
         commitPendingLetter(follow: false)
         guard let first = writtenLetters.first, let cell = writingCell else { return nil }
+        if usesInHouseScribe { relabelScribeLine(log: true) }
+        let inHouseText = usesInHouseScribe ? scribeLineText() + scribeTrailingSpace : nil
         let strokes = writtenLetters.flatMap(\.strokes)
         let ids = strokes.map(\.id)
         let pauses = Self.pauses(of: writtenLetters)
+        let picked = Set(writtenLetters.indices.filter { writtenLetters[$0].isPicked })
         let live = scribeLiveResult
-        writingPanel?.flyInk(strokes)
+        let last = writtenLetters.last.flatMap { $0.id == dismissedCandidateID ? nil : $0 }
         writtenLetters = []
         scribeLiveResult = nil
         scribeLiveDirty = false
         writingPanel?.bufferedStrokes = []
         setWritingCell(Self.cell(cell, at: first.before))
+        if let inHouseText {
+            let id = scribeQueue.enqueuePending(pauses: pauses, picked: picked)
+            scribeQueue.complete(id, text: inHouseText)
+            drainScribe()
+            keepSuggestions(for: last)
+            return id
+        }
         guard let recognizer = HandwritingRecognizers.system() else { return nil }
         let id = scribeQueue.enqueuePending(pauses: pauses)
         if let live, live.ids == ids, live.text != nil {
@@ -2996,9 +3310,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     /// Return: the pending line, then a line break once it has been applied.
     private func scribeNewLine() {
-        dismissedCandidateID = writtenLetters.last?.id
-        refreshMathCandidates()
         if settings.scribeMath {
+            dismissSuggestions()
             guard unresolvedMathStrokes.isEmpty else { return }
             commitPendingLetter(follow: false)
             return finishMathEquation(insertNewline: true)
@@ -3016,10 +3329,223 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         letters.indices.map { $0 == 0 ? 0 : max(0, letters[$0].start - letters[$0 - 1].end) }
     }
 
+    /// A picked suggestion replaces the letter and survives later re-reads of the line.
+    private func pickScribeLetter(_ label: String, id: UUID) {
+        guard let index = writtenLetters.firstIndex(where: { $0.id == id }) else { return }
+        writtenLetters[index].displayed = label
+        writtenLetters[index].isPicked = true
+        setScribeProvisional(scribeLineText())
+    }
+
+    private var typesIntoDocumentBody: Bool { layout == .document && model.effectiveLayout == .document && documentBodyView != nil }
+
+    /// The text block being typed into, as committed.
+    private func typedText(in blockID: UUID) -> NSString? {
+        (typesIntoDocumentBody ? documentBodyView?.textStorage.string : model.textBlock(id: blockID)?.attributedString.string) as NSString?
+    }
+
+    /// Keeps offering other readings of `letter`, just typed as the last one before the caret.
+    private func keepSuggestions(for letter: WrittenLetter?) {
+        typedLetter = nil
+        defer { refreshMathCandidates() }
+        guard let letter, let label = letter.displayed, scribeQueue.isEmpty,
+              let blockID = scribeTarget, let text = typedText(in: blockID) else { return }
+        let end = typesIntoDocumentBody ? min(max(scribeDocumentIndex ?? text.length, 0), text.length) : text.length
+        let found = text.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted, options: .backwards,
+                                          range: NSRange(location: 0, length: end))
+        // Formatting may have capitalized it; a correction that changed it leaves nothing to swap.
+        guard found.length == 1, text.substring(with: found).lowercased() == label.lowercased() else { return }
+        let start = max(0, found.location - 12)
+        typedLetter = (letter, blockID, found.location,
+                       text.substring(with: NSRange(location: start, length: found.location + 1 - start)))
+    }
+
+    /// The typed letter's range, or nil once the text there changed.
+    private var typedLetterRange: NSRange? {
+        guard let typed = typedLetter, let text = typedText(in: typed.blockID) else { return nil }
+        let length = (typed.context as NSString).length
+        let range = NSRange(location: typed.location + 1 - length, length: length)
+        guard NSMaxRange(range) <= text.length, text.substring(with: range) == typed.context else { return nil }
+        return NSRange(location: typed.location, length: 1)
+    }
+
+    /// A suggestion picked after the line was typed swaps the letter in the note, as one undo step.
+    private func replaceTypedLetter(with label: String) {
+        guard var typed = typedLetter, let range = typedLetterRange, scribeProvisional == nil, (label as NSString).length == 1 else {
+            return dismissSuggestions()
+        }
+        resetWritingAssistance() // a proofread of the old text must not land on this
+        model.undoManager.beginUndoGrouping()
+        defer { model.undoManager.endUndoGrouping() }
+        typed.letter.displayed = label
+        typed.context = String(typed.context.dropLast()) + label
+        typedLetter = typed
+        if typesIntoDocumentBody, let view = documentBodyView {
+            let caret = scribeDocumentIndex
+            let attributes = view.textStorage.attributes(at: range.location, effectiveRange: nil)
+            scribeApplyingDocumentEdit = true
+            view.textView.insertText(NSAttributedString(string: label, attributes: attributes), replacementRange: range)
+            model.undoManager.setActionName("Scribe")
+            scribeApplyingDocumentEdit = false
+            scribeDocumentIndex = caret
+            syncDocumentBody()
+        } else if var block = model.textBlock(id: typed.blockID) {
+            let text = NSMutableAttributedString(attributedString: block.attributedString)
+            text.replaceCharacters(in: range, with: label)
+            block.content = TextBlock.content(from: text)
+            model.updateTextBlock(block, actionName: "Scribe")
+        }
+        scribeTargetDidChange()
+        refreshMathCandidates()
+    }
+
+    /// Writing reads each letter with the in-house glyph model, not the system recognizer.
+    private var usesInHouseScribe: Bool { mathGlyphClassifier.isAvailable }
+
+    /// Text context from the panel's guides: capital height is full height (so a letter that looks
+    /// the same in both cases reads by its size) and the baseline places commas and apostrophes.
+    private func scribeTextContext(_ cell: LetterCell) -> SymbolResolver.Context {
+        SymbolResolver.Context(medianHeight: (WritingLayout.textBaseline - WritingLayout.textCapLine) * cell.height,
+                               baseline: cell.top + WritingLayout.textBaseline * cell.height, mode: .text)
+    }
+
+    /// Each glyph uses fixed panel guides, so cache its scores. Only word decoding
+    /// depends on later letters. Keep picks fixed when the beam is recomputed.
+    private func relabelScribeLine(log: Bool = false) {
+        var letters = writtenLetters
+        for index in letters.indices where !letters[index].isPicked && letters[index].likelihoods.isEmpty {
+            let likelihoods = Self.textLikelihoods(mathGlyphClassifier.labelLikelihoods(
+                strokes: letters[index].originalStrokes,
+                // Case is measured against the guides. A thicker pen must not turn c into C.
+                bounds: WritingLayout.letterExtent(letters[index].originalStrokes, includeWidth: false),
+                context: scribeTextContext(letters[index].before)))
+            letters[index].likelihoods = likelihoods
+        }
+        for index in letters.indices where !letters[index].isPicked {
+            // Reset any earlier dictionary choice when assistance is turned off.
+            letters[index].displayed = letters[index].likelihoods.max {
+                $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value
+            }?.key
+        }
+        if settings.writingAssistance == .full && !letters.isEmpty {
+            // Each word: the likeliest spelling from the model's own options, preferring a real word.
+            var start = 0
+            for end in 1...letters.count where end == letters.count || Self.isWordBreak(letters[end - 1], letters[end]) {
+                let options = letters[start..<end].map { letter -> [(String, Double)] in
+                    letter.isPicked ? [(letter.displayed ?? "", 1)]
+                        : letter.likelihoods.sorted { $0.value > $1.value }.prefix(4).map { ($0.key, $0.value) }
+                }
+                for (offset, label) in Self.decodeWord(options, isWord: Self.isDictionaryWord).enumerated() {
+                    letters[start + offset].displayed = label
+                }
+                start = end
+            }
+        }
+        writtenLetters = letters
+        #if DEBUG
+        // Diagnostics: what the model saw for each committed letter (~/Library/Logs/Scratchpad).
+        guard log else { return }
+        for letter in letters {
+            let context = scribeTextContext(letter.before)
+            MathRecognitionLog.record(strokeCount: letter.originalStrokes.count, extent: letter.extent,
+                                      likelihoods: letter.likelihoods, decodedBest: nil, displayed: letter.displayed,
+                                      role: "text", revisions: [],
+                                      extra: ["event": "scribe_text", "picked": letter.isPicked,
+                                              "lineHeight": Double(context.medianHeight ?? 0),
+                                              "cellHeight": Double(letter.before.height)])
+        }
+        #endif
+    }
+
+    /// A word space was made between two letters, or the line wrapped.
+    private static func isWordBreak(_ previous: WrittenLetter, _ letter: WrittenLetter) -> Bool {
+        letter.before.top != previous.after.top
+            || letter.before.cursorX - previous.after.cursorX > 0.5 * LetterCell.wordSpace * previous.after.height
+    }
+
+    /// The line as written: letters in order, a space wherever a word space was made or the line wrapped.
+    private func scribeLineText() -> String {
+        var text = ""
+        for (index, letter) in writtenLetters.enumerated() {
+            if index > 0, Self.isWordBreak(writtenLetters[index - 1], letter) { text += " " }
+            text += letter.displayed ?? ""
+        }
+        return text
+    }
+
+    /// Full assistance: a word space made after the line's last letter (Next) shows and commits at once,
+    /// instead of waiting for the next letter to open a gap.
+    private var scribeTrailingSpace: String {
+        guard settings.writingAssistance == .full, let last = writtenLetters.last, let cell = writingCell,
+              cell.top == last.after.top,
+              cell.cursorX - last.after.cursorX > 0.5 * LetterCell.wordSpace * last.after.height else { return "" }
+        return " "
+    }
+
+    /// Text writing reads letters, digits and punctuation: math-only symbols drop out, and a shape
+    /// shared by a digit and a letter (a bar, a ring) also offers the letter, so the word decides.
+    static func textLikelihoods(_ likelihoods: [String: Double]) -> [String: Double] {
+        let fold = ["|": "l", "°": "o", "·": ".", "′": "'", "−": "-"]
+        var out: [String: Double] = [:]
+        for (label, p) in likelihoods {
+            let text = fold[label] ?? label
+            guard text.count == 1, let c = text.first,
+                  c.isASCII && (c.isLetter || c.isNumber) || ".,!'-()/?:;\"@#&%$*~".contains(c) else { continue }
+            out[text, default: 0] += p
+        }
+        if let zero = out["0"] { out["o"] = max(out["o"] ?? 0, zero) }
+        if let one = out["1"] { out["l"] = max(out["l"] ?? 0, one) }
+        return out
+    }
+
+    /// The word's likeliest spelling from per-letter options (label, probability), where a capital
+    /// after the first letter is unlikely. A real word wins unless it is far less likely than the
+    /// best reading, so unknown words (names, codes) stay as written.
+    /// ponytail: beam of 64 over top-4 options; a word model would replace the flat dictionary bonus.
+    static func decodeWord(_ options: [[(String, Double)]], isWord: (String) -> Bool) -> [String] {
+        var beam: [(labels: [String], score: Double)] = [([], 0)]
+        for (index, letter) in options.enumerated() {
+            beam = beam.flatMap { path in
+                letter.map { label, p in
+                    let midCapital = index > 0 && label.first?.isUppercase == true
+                    // Words are letters or numbers; switching between them mid-word is unlikely.
+                    let switches = path.labels.last.map { Self.isDigit($0) != Self.isDigit(label)
+                        && Self.isAlphanumeric($0) && Self.isAlphanumeric(label) } ?? false
+                    return (path.labels + [label], path.score + log(max(p, 1e-6))
+                            + (midCapital ? log(0.05) : 0) + (switches ? log(0.05) : 0))
+                }
+            }.sorted { $0.score > $1.score }.prefix(64).map { $0 }
+        }
+        guard let best = beam.first else { return [] }
+        let word = beam.first { path in
+            let text = path.labels.joined().trimmingCharacters(in: .punctuationCharacters)
+            return !text.isEmpty && isWord(text)
+        }
+        guard let word, word.score >= best.score + log(0.01) else { return best.labels }
+        return word.labels
+    }
+
+    private static func isDigit(_ label: String) -> Bool { label.first?.isNumber == true }
+    private static func isAlphanumeric(_ label: String) -> Bool { label.first.map { $0.isLetter || $0.isNumber } ?? false }
+
+    static func isDictionaryWord(_ word: String) -> Bool {
+        if word.allSatisfy(\.isNumber) { return true }
+        return ScribeText.systemIsWord(word)
+    }
+
     /// Separate words spatially while keeping their ink together for line recognition.
     private func scribeWordBoundary() {
         commitPendingLetter(follow: false)
         if settings.scribeMath { return }
+        // With no word in progress (it already committed), a cursor space would only show once the
+        // next word lands: type the space now instead.
+        if settings.writingAssistance != .full || writtenLetters.isEmpty {
+            // A literal space survives idle commits, repeated taps and a following Return.
+            commitScribeWord()
+            scribeQueue.enqueueDone(" ")
+            drainScribe()
+            return
+        }
         guard var cell = writingCell else { return }
         cell.space()
         setWritingCell(cell)
@@ -3027,12 +3553,15 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     }
 
     /// Delete: the pending letter, else the last letter of the line, else the newest
-    /// queued line (cancelled whole), else the last word of the target block.
+    /// queued line (cancelled whole), else the last character of the target block.
     private func scribeDelete() {
+        dismissSuggestions()
+        writingPanel?.fadesRemovedInk = false
+        defer { writingPanel?.fadesRemovedInk = true }
         if !pendingLetter.isEmpty {
             discardPendingLetter()
             unresolvedMathStrokes = []
-            writingPanel?.previewPill?.message = nil
+            writingPanel?.suggestionBar?.message = nil
             return scheduleWordCommit()
         }
         if let last = writtenLetters.popLast(), let cell = writingCell {
@@ -3040,20 +3569,22 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             return scheduleWordCommit()
         }
         if scribeQueue.dropLastForDelete() { return }
-        scribeLocks = []
+        resetWritingAssistance()
         model.undoManager.beginUndoGrouping()
         defer { model.undoManager.endUndoGrouping() }
         if layout == .document, model.effectiveLayout == .document, let view = documentBodyView {
             let index = min(max(scribeDocumentIndex ?? view.textStorage.length, 0), view.textStorage.length)
             guard index > 0,
-                  let rest = ScribeText.removingLastWord(
+                  let rest = ScribeText.removingLastCharacter(
                     from: view.textStorage.attributedSubstring(from: NSRange(location: 0, length: index))) else { return }
             let range = NSRange(location: rest.length, length: index - rest.length)
+            let removed = (view.textStorage.string as NSString).substring(with: range)
             scribeApplyingDocumentEdit = true
             view.textView.insertText(NSAttributedString(), replacementRange: range)
             model.undoManager.setActionName("Scribe")
             scribeApplyingDocumentEdit = false
             scribeDocumentIndex = range.location
+            noteScribeDeletion(of: removed, leaving: rest.string)
             scribePolishToken += 1
             syncDocumentBody()
             scribeTargetDidChange()
@@ -3061,7 +3592,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }
         scribePolishToken += 1
         guard var block = scribeTarget.flatMap({ model.textBlock(id: $0) }),
-              let rest = ScribeText.removingLastWord(from: block.attributedString) else { return }
+              let rest = ScribeText.removingLastCharacter(from: block.attributedString) else { return }
+        noteScribeDeletion(of: String(block.attributedString.string.suffix(1)), leaving: rest.string)
         if rest.length == 0 {
             model.removeTextBlock(id: block.id, actionName: "Scribe")
             scribeTarget = nil
@@ -3073,6 +3605,11 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         reopenMathAtScribeCaret()
     }
 
+    /// A deleted line break doesn't glue the next word to the line above; anything else does.
+    private func noteScribeDeletion(of removed: String, leaving text: String) {
+        scribeTextAfterDelete = removed.contains(where: \.isNewline) ? nil : text
+    }
+
     /// After Delete steps back over a line break, the equation now before the caret is editable again.
     private func reopenMathAtScribeCaret() {
         guard settings.scribeMath, activeEquationEditor == nil, let target = equationAtScribeCaret() else { return }
@@ -3082,18 +3619,24 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     /// Apply finished results in queue order. Each word gets the fast local fixes at once;
     /// the model polish of its sentence follows in the background.
     private func drainScribe() {
-        for next in scribeQueue.popReadyWithPauses() { applyScribe(next.text, pauses: next.pauses) }
+        for next in scribeQueue.popReadyLines() { applyScribe(next.text, pauses: next.pauses, picked: next.picked) }
     }
 
-    private func applyScribe(_ result: String?, pauses: [Double]?) {
+    private func applyScribe(_ result: String?, pauses: [Double]?, picked: Set<Int>) {
         let made = takeScribeProvisional()
         defer {
             // The next word's live text, if it has any, is shown again after this one lands.
             if !writtenLetters.isEmpty, let text = scribeLiveResult?.text { setScribeProvisional(text) }
         }
         guard let raw = result else { return scribeFailed() }
-        guard raw != "\n" else { return appendScribe(raw, reusing: made) }
-        appendScribe(formattedScribePhrase(raw, pauses: pauses), reusing: made)
+        guard settings.writingAssistance != .off, raw != "\n", raw != " " else {
+            resetWritingAssistance()
+            return appendScribe(raw, reusing: made)
+        }
+        let piece = formattedScribePhrase(raw, pauses: pauses, picked: picked, committing: true)
+        appendScribe(piece, reusing: made)
+        guard settings.writingAssistance == .full, picked.isEmpty else { return resetWritingAssistance() }
+        assistedTail = ScribePolish.context(from: assistedTail + piece)
         scheduleScribePolish()
     }
 
@@ -3128,16 +3671,16 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     }
 
     private func insertProvisional(_ raw: String) {
+        let letters = writtenLetters
+        let current = usesInHouseScribe || scribeLiveResult?.ids == letters.flatMap(\.strokes).map(\.id)
+        let text = formattedScribePhrase(raw, pauses: current ? Self.pauses(of: letters) : nil,
+                                         picked: Set(letters.indices.filter { letters[$0].isPicked }), committing: false)
+        guard !text.isEmpty else { return }
         if layout == .document, model.effectiveLayout == .document, let view = documentBodyView {
             let storage = view.textStorage
             let at = min(max(scribeDocumentIndex ?? storage.length, 0), storage.length)
-            let letters = writtenLetters
-            let current = scribeLiveResult.map { $0.ids == letters.flatMap(\.strokes).map(\.id) } ?? false
-            let text = formattedScribePhrase(raw, pauses: current ? Self.pauses(of: letters) : nil)
-            guard !text.isEmpty else { return }
             var attributes = at > 0 ? storage.attributes(at: at - 1, effectiveRange: nil) : settings.defaultTextAttributes
             attributes[.foregroundColor] = NSColor.secondaryLabelColor
-            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue
             let priorSuspension = documentBodySyncSuspended
             documentBodySyncSuspended = true
             storage.insert(NSAttributedString(string: text, attributes: attributes), at: at)
@@ -3149,12 +3692,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             return
         }
         guard let id = scribeTarget, let view = textViews[id], let block = model.textBlock(id: id) else { return }
-        let letters = writtenLetters
-        let current = scribeLiveResult.map { $0.ids == letters.flatMap(\.strokes).map(\.id) } ?? false
-        let text = ScribeText.formattedPhrase(raw: raw, context: ScribePolish.context(from: block.attributedString.string),
-                                              lexicon: scribeLexicon,
-                                              pauses: current ? Self.pauses(of: letters) : nil)
-        guard !text.isEmpty else { return }
         applyProvisional(text, to: view, committed: block.attributedString)
         var b = block
         b.height = Double(view.layoutHeight())
@@ -3165,7 +3702,6 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         var attributes = committed.length > 0 ? committed.attributes(at: committed.length - 1, effectiveRange: nil)
                                               : settings.defaultTextAttributes
         attributes[.foregroundColor] = NSColor.secondaryLabelColor
-        attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue
         let at = view.textStorage.length
         view.textStorage.append(NSAttributedString(string: text, attributes: attributes))
         view.relayout()
@@ -3218,22 +3754,19 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     /// After a quiet moment, polish the sentence at the end of the target with the model and swap
     /// it in place, but only if the block is unchanged since (a newer word or edit drops it).
-    /// Sentence autocorrect is switched off for now; flip to bring it (and its setting) back.
-    private static let sentencePolishEnabled = false
-
     private func scheduleScribePolish() {
         if layout == .document, model.effectiveLayout == .document { syncDocumentBody() }
         scribePolishToken += 1
         let token = scribePolishToken
         scribePolishWork?.cancel()
-        guard Self.sentencePolishEnabled, settings.scribeSentencePolish, let polisher = scribePolisher, polisher.isAvailable else { return }
+        guard settings.writingAssistance == .full, let polisher = scribePolisher, polisher.isAvailable else { return }
         let work = DispatchWorkItem { [weak self] in self?.runScribePolish(token: token) }
         scribePolishWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     private func runScribePolish(token: Int) {
-        guard token == scribePolishToken, let polisher = scribePolisher, let id = scribeTarget,
+        guard settings.writingAssistance == .full, scribeProvisional == nil, token == scribePolishToken, let polisher = scribePolisher, let id = scribeTarget,
               model.textBlock(id: id) != nil else { return }
         let documentSnapshot: String?
         let documentPrefix: String?
@@ -3251,12 +3784,25 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             guard let self, token == self.scribePolishToken, let block = self.model.textBlock(id: id) else { return }
             let snapshot = documentSnapshot ?? block.attributedString.string
             let locks = ScribePolish.validLocks(self.scribeLocks, in: snapshot)
-            guard let range = ScribePolish.openRange(in: documentPrefix ?? snapshot, locks: locks) else { return }
+            let prefix = documentPrefix ?? snapshot
+            guard !self.assistedTail.isEmpty, prefix.hasSuffix(self.assistedTail),
+                  let sentence = ScribePolish.openRange(in: prefix, locks: locks) else { return }
             let ns = snapshot as NSString
+            let tail = NSRange(location: (prefix as NSString).length - (self.assistedTail as NSString).length,
+                               length: (self.assistedTail as NSString).length)
+            // Exclude insertion separators on both sides from the replacement.
+            let overlap = NSIntersectionRange(sentence, tail)
+            guard overlap.length > 0 else { return }
+            let content = ns.substring(with: overlap).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty else { return }
+            let range = ns.range(of: content, options: .literal, range: overlap)
             let piece = ns.substring(with: range)
+            guard piece.split(whereSeparator: \.isWhitespace).count >= 2,
+                  !piece.contains("\u{fffc}") else { return }
             let context = ScribePolish.context(from: ns.substring(to: range.location))
             guard let polished = ScribeText.normalized(await polisher.polish(piece, context: context)) else { return }
-            guard token == self.scribePolishToken,
+            guard self.settings.writingAssistance == .full, self.scribeProvisional == nil,
+                  token == self.scribePolishToken, self.scribeTarget == id,
                   let merged = ScribePolish.merge(polished: polished, raw: piece), merged != piece,
                   var block = self.model.textBlock(id: id) else { return }
             // The piece never contains a lock (it starts after them), so locks stay as they are;
@@ -3264,9 +3810,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             let newLocks = locks + ScribePolish.confidentLocks(raw: piece, merged: merged).map {
                 ScribeLock(range: NSRange(location: range.location + $0.range.location, length: $0.range.length), text: $0.text)
             }
-            if let documentSnapshot, let view = self.documentBodyView,
-               view.textStorage.string == documentSnapshot,
-               NSMaxRange(range) <= view.textStorage.length {
+            if let documentSnapshot {
+                guard let view = self.documentBodyView, view.textStorage.string == documentSnapshot,
+                      NSMaxRange(range) <= view.textStorage.length else { return }
                 let attrs = range.length > 0
                     ? view.textStorage.attributes(at: range.location, effectiveRange: nil)
                     : settings.defaultTextAttributes
@@ -3274,6 +3820,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                 view.textView.insertText(NSAttributedString(string: merged, attributes: attrs), replacementRange: range)
                 self.model.undoManager.setActionName("Scribe Polish")
                 self.scribeApplyingDocumentEdit = false
+                self.assistedTail = merged
                 self.scribeLocks = newLocks
                 let delta = (merged as NSString).length - range.length
                 if let index = self.scribeDocumentIndex, NSMaxRange(range) <= index {
@@ -3287,6 +3834,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             edited.replaceCharacters(in: range, with: merged)
             block.content = TextBlock.content(from: edited)
             self.model.updateTextBlock(block, actionName: "Scribe Polish")
+            self.assistedTail = merged
             self.scribeLocks = newLocks
             self.scribeTargetDidChange()
         }
@@ -3296,9 +3844,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         NSSound.beep()
         scribeMessageToken += 1
         let token = scribeMessageToken
-        writingPanel?.previewPill?.message = "Couldn't read that"
+        writingPanel?.suggestionBar?.message = "Couldn't read that"
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            if self?.scribeMessageToken == token { self?.writingPanel?.previewPill?.message = nil }
+            if self?.scribeMessageToken == token { self?.writingPanel?.suggestionBar?.message = nil }
         }
     }
 
@@ -3317,6 +3865,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         var attributes = index > 0 ? current.attributes(at: index - 1, effectiveRange: nil)
                                    : settings.defaultTextAttributes
         attributes.removeValue(forKey: .attachment)
+        attributes[.foregroundColor] = settings.color.nsColor
         appendScribe(NSAttributedString(string: piece, attributes: attributes), reusing: made)
     }
 
@@ -3494,7 +4043,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
                 self.pendingLetter = self.unresolvedMathStrokes
                 self.writingPanel?.pendingStrokes = self.pendingLetter
             }
-            self.writingPanel?.previewPill?.message = "Equation editor unavailable; input retained"
+            self.writingPanel?.suggestionBar?.message = "Equation editor unavailable; input retained"
         }
         editor.onExternalSelectionChange = { [weak self] in self?.invalidateMathRecognitionHistory() }
         editor.onUndo = { [weak self] in self?.model.undoManager.undo() }
@@ -3801,6 +4350,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         if equationGroupDepth == 0 { endMathRecognitionGroup() }
     }
     func navigateMathEquation(_ command: String) {
+        trackAutoClosedGroup(command)
         // Right arrow / Tab / the panel's right zone create a space at the top level and
         // navigate inside a structure. The editor decides which and reports back, so the
         // writing cell advances exactly when a space is actually inserted.
@@ -3820,6 +4370,31 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         }
         activeEquationEditor?.navigate(command)
     }
+    /// The editor types a `(`'s closer itself and only an arrow (or Tab/space advance) steps past
+    /// it. Mirror that on the native row, so a following `/` takes the whole closed group.
+    private func trackAutoClosedGroup(_ command: String) {
+        guard settings.autoCloseBrackets, !mathCursorOwnsPlacement, let rowID = mathActiveRowID,
+              let root = mathFractionRoot, var row = mathRow(id: rowID, in: root),
+              case .letter(var last) = row.items.last else { return }
+        // ponytail: tracks only the row's end; a group whose last item is a fraction is not marked.
+        switch command {
+        case "right", "spaceRight", "spaceAdvance":
+            let open = row.items.reduce(0) { depth, item in
+                guard case .letter(let letter) = item else { return depth }
+                return depth + (letter.label == "(" ? 1 : 0) - (letter.label == ")" ? 1 : 0) - (letter.closesGroup ? 1 : 0)
+            }
+            guard open > 0 else { return }
+            last.closesGroup = true
+        case "left":
+            guard last.closesGroup else { return }
+            last.closesGroup = false
+        default:
+            return
+        }
+        row.items[row.items.count - 1] = .letter(last)
+        replaceMathRow(row)
+    }
+
     @discardableResult
     func insertMathFraction(operandIDs: [UUID] = [], removedParenthesisIDs: [UUID] = []) -> Bool {
         mathLanes = []
@@ -3923,7 +4498,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         writingPanel?.bufferedStrokes = []
         discardEquationTextSelection()
         if insertNewline { appendScribe("\n") }
-        window?.makeFirstResponder(self)
+        // On the pointer tool a document keeps its caret; the editor may close after that focus landed.
+        if layout == .document, settings.tool == .pointer { focusDocumentBody() } else { window?.makeFirstResponder(self) }
         if deleteAfterMathClose {
             deleteAfterMathClose = false
             // The emptied equation still holds a character; remove it, then the line break before it.
@@ -3959,20 +4535,23 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     }
 
     private func scribeTargetDidChange() {
+        if typedLetter != nil, typedLetterRange == nil { dismissSuggestions() }
         refreshScribeTarget()
         if activeMode == .scribe { followWritingCell() }
     }
 
-    /// The visible world rect clear of the floating toolbar (and Find bar), less `left` screen points
-    /// at the left edge. The writing panel floats in its own window, so it takes no room here.
+    /// The visible world rect clear of the floating toolbar, its open panel and the Find bar, less `left`
+    /// screen points at the left edge. The writing panel floats in its own window, so it takes no room here.
     func scribeFreeRect(left: CGFloat = 0) -> CGRect {
-        let top = FloatingChromeLayout.height(findVisible: settings.find.isVisible) + WritingLayout.scribeFreePadding
+        let top = max(FloatingChromeLayout.height(findVisible: settings.find.isVisible) + WritingLayout.scribeFreePadding,
+                      chromeInsets.top)
         return WritingLayout.freeRect(visible: worldRect(for: visibleRect.intersection(bounds)), magnification: magnification,
-                                      top: top, bottom: 0, left: left)
+                                      top: top, bottom: chromeInsets.bottom, left: max(left, chromeInsets.left))
     }
 
     /// Update the caret at the end of the target's text.
     func refreshScribeTarget() {
+        scheduleProvisionalHighlight()
         guard activeMode == .scribe else { return }
         let block = scribeTarget.flatMap { model.textBlock(id: $0) }
         var caret: CGRect?
@@ -4010,6 +4589,9 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     private func penWillHandle(_ event: PenEvent) {
         guard event.phase == .began else { return }
         if inputTool == .pen { writingStrokeBegan(at: event.point) }
+        // Hidden, not dismissed: a math stroke can add to the last symbol, which then offers its new readings.
+        typedLetter = nil
+        refreshMathCandidates()
         // A new stroke continues the pending letter.
         commitWork?.cancel()
         commitWork = nil
@@ -4728,7 +5310,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         guard !activeMode.usesTabletInput else { return }
         guard event.buttonNumber == 2, case .none = gesture else { return super.otherMouseDown(with: event) }
         gesture = .pan(last: event.locationInWindow)
-        currentCursor().set()
+        if !CanvasRuntime.isHeadless { currentCursor().set() }
     }
     public override func otherMouseDragged(with event: NSEvent) {
         guard !activeMode.usesTabletInput else { return }
@@ -4750,6 +5332,12 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     public override func scrollWheel(with event: NSEvent) {
         if handleWidthScroll(event) { return }
+        // While writing, two fingers swipe instead of scrolling. Decided as they land, so the
+        // momentum of a swipe that left Writing mode doesn't scroll the note either.
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            scrollIsSwipe = !tabletSource.swipes.isDisjoint(with: WritingSwipe.twoFinger)
+        }
+        if scrollIsSwipe, !event.phase.isEmpty || !event.momentumPhase.isEmpty { return }
         if !swallowsNavigation { suspendFollow(); super.scrollWheel(with: event) }
     }
     public override func magnify(with event: NSEvent) {
@@ -4768,18 +5356,43 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     public override func touchesCancelled(with event: NSEvent) { forwardTouches(event) }
 
     private func forwardTouches(_ event: NSEvent) {
-        guard activeMode.usesTabletInput, case .none = gesture else { return }
+        guard case .none = gesture else { return }
         let samples = event.touches(matching: .touching, in: self).map {
-            TouchSample(id: AnyHashable($0.identity as! NSObject), normalized: $0.normalizedPosition, deviceSize: $0.deviceSize)
+            TouchSample(id: AnyHashable($0.identity as! NSObject), normalized: $0.normalizedPosition,
+                        deviceSize: $0.deviceSize, isResting: $0.isResting)
         }
         handleTouches(samples, timestamp: event.timestamp)
     }
 
     /// Shared touch entry point, independent of AppKit's unconstructible NSTouch.
     func handleTouches(_ samples: [TouchSample], timestamp: TimeInterval) {
-        guard activeMode.usesTabletInput, !settings.isToolMenuPresented, !widthKeyHeld,
-              case .none = gesture else { return }
+        guard !settings.isToolMenuPresented, !widthKeyHeld, case .none = gesture else { return }
+        if !activeMode.usesLetterCell { trackWritingToggleTap(samples.filter { !$0.isResting }, timestamp: timestamp) }
+        guard activeMode.usesTabletInput else { return }
         tabletSource.touchesChanged(samples, timestamp: timestamp)
+    }
+
+    /// Outside Writing mode, a quick single-finger tap in the trackpad's top-left area enters it.
+    // ponytail: only sees touches while the pointer is over the canvas (touches aren't delivered elsewhere).
+    private func trackWritingToggleTap(_ samples: [TouchSample], timestamp: TimeInterval) {
+        let wasEmpty = touchesWereEmpty
+        touchesWereEmpty = samples.isEmpty
+        if samples.isEmpty {
+            defer { writingToggleTouch = nil }
+            guard let t = writingToggleTouch, timestamp - t.time <= TabletInputSource.toggleTapDuration,
+                  hypot(t.last.x - t.start.x, t.last.y - t.start.y) <= TabletInputSource.toggleTapTravel else { return }
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            settings.toggleWritingMode()
+            return
+        }
+        guard samples.count == 1 else { writingToggleTouch = nil; return }
+        let finger = samples[0]
+        if var t = writingToggleTouch, t.id == finger.id {
+            t.last = finger.normalized
+            writingToggleTouch = t
+        } else if wasEmpty, writingToggleTouch == nil, WritingLayout.writingEnterZone.contains(finger.normalized) {
+            writingToggleTouch = (finger.id, finger.normalized, finger.normalized, timestamp)
+        }
     }
 
     private func send(_ phase: PenPhase, _ event: NSEvent) {
@@ -4892,6 +5505,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     func configuredTextView(for block: TextBlock) -> TextBlockView {
         let view = TextBlockView(blockID: block.id, width: CGFloat(block.width), scale: CGFloat(block.scale))
         view.defaultFontSize = CGFloat(settings.defaultFontSize)
+        view.textColor = settings.color.nsColor
         view.setWritingToolsEnabled(settings.writingToolsEnabled)
         // Text views only override the system cursor while drawing or erasing.
         view.canvasCursor = { [weak self] in self?.intendedCursor() }
@@ -5176,6 +5790,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
 
     /// Set the intended cursor if it isn't already showing.
     private func applyCursor() {
+        guard !CanvasRuntime.isHeadless else { return }
         if let cursor = intendedCursor(), NSCursor.current !== cursor { cursor.set() }
     }
 
@@ -5550,6 +6165,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         selection.clear()
         if !strokeIDs.isEmpty { model.remove(ids: strokeIDs, actionName: "Delete") }
         if textRange.length > 0 { body.textView.deleteBackward(self) }
+        // Retire the live equation before deferred layout can move it to the now-empty caret.
+        syncDocumentBody()
     }
 
     @objc public func bringToFront(_ sender: Any?) {
@@ -5834,14 +6451,14 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             if hasStrokes {
                 payload.strokes = model.strokes.filter { selection.selection.contains($0.id) }
             }
-            payload.write(to: .general)
-            pasteChain = (NSPasteboard.general.changeCount, 0)
+            payload.write(to: CanvasRuntime.pasteboard)
+            pasteChain = (CanvasRuntime.pasteboard.changeCount, 0)
             return
         }
 
         guard !selection.selection.isEmpty else { return }
-        ClipboardPayload(model: model, ids: selection.selection).write(to: .general)
-        pasteChain = (NSPasteboard.general.changeCount, 0)
+        ClipboardPayload(model: model, ids: selection.selection).write(to: CanvasRuntime.pasteboard)
+        pasteChain = (CanvasRuntime.pasteboard.changeCount, 0)
     }
 
     @objc public func cut(_ sender: Any?) {
@@ -5890,8 +6507,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             _ = pasteDocumentCanvasObjects()
             return
         }
-        guard let payload = ClipboardPayload.read(from: .general), !payload.isEmpty else { return }
-        let pb = NSPasteboard.general
+        let pb = CanvasRuntime.pasteboard
+        guard let payload = ClipboardPayload.read(from: pb), !payload.isEmpty else { return }
         var count = pasteChain?.changeCount == pb.changeCount ? pasteChain!.count : 0
         let visible = worldRect(for: visibleRect)
         let delta: CGVector
@@ -5910,8 +6527,8 @@ public final class CanvasView: NSView, NSMenuItemValidation {
     @discardableResult
     private func pasteDocumentCanvasObjects() -> Bool {
         guard layout == .document, case .none = gesture else { return false }
-        let payload = ClipboardPayload.read(from: .general)
-        if payload == nil, let plainText = NSPasteboard.general.string(forType: .string) {
+        let payload = ClipboardPayload.read(from: CanvasRuntime.pasteboard)
+        if payload == nil, let plainText = CanvasRuntime.pasteboard.string(forType: .string) {
             return insertDocumentText(NSAttributedString(string: plainText), actionName: "Paste")
         }
         guard let payload, !payload.isEmpty else { return false }
@@ -5928,7 +6545,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             finishEditing()
             if settings.tool != .pointer { settings.tool = .pointer }
             let visible = worldRect(for: visibleRect)
-            var count = pasteChain?.changeCount == NSPasteboard.general.changeCount ? pasteChain!.count : 0
+            var count = pasteChain?.changeCount == CanvasRuntime.pasteboard.changeCount ? pasteChain!.count : 0
             let delta: CGVector
             if ink.bounds.intersects(visible) {
                 count += 1
@@ -5937,7 +6554,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
             } else {
                 delta = CGVector(dx: visible.midX - ink.bounds.midX, dy: visible.midY - ink.bounds.midY)
             }
-            pasteChain = (NSPasteboard.general.changeCount, count)
+            pasteChain = (CanvasRuntime.pasteboard.changeCount, count)
             selection.select(model.paste(ink, offsetBy: delta, actionName: "Paste"))
             handled = true
         }
@@ -5978,7 +6595,7 @@ public final class CanvasView: NSView, NSMenuItemValidation {
         case #selector(selectAll(_:)):
             return hasObjects
         case #selector(paste(_:)):
-            return NSPasteboard.general.availableType(from: [ClipboardPayload.pasteboardType]) != nil
+            return CanvasRuntime.pasteboard.availableType(from: [ClipboardPayload.pasteboardType]) != nil
         case #selector(convertToText(_:)):
             return canConvertToText
         case #selector(bringToFront(_:)), #selector(sendToBack(_:)):

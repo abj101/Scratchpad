@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import CanvasKit
 
@@ -139,9 +140,6 @@ final class TextStyleCaretTests: XCTestCase {
 
 }
 
-import XCTest
-@testable import CanvasKit
-
 /// Notes-style list typing, driven through a real TextBlockView: characters via
 /// insertText and Return/Backspace via doCommand(by:), the paths keystrokes take.
 final class ListTypingTests: XCTestCase {
@@ -239,14 +237,8 @@ final class ListTypingTests: XCTestCase {
 }
 
 #if DEBUG
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 #endif
-
-import XCTest
-@testable import CanvasKit
 
 final class TextScaleTests: XCTestCase {
 
@@ -260,9 +252,6 @@ final class TextScaleTests: XCTestCase {
     }
 
 }
-
-import XCTest
-@testable import CanvasKit
 
 @MainActor
 final class FindMatchesTests: XCTestCase {

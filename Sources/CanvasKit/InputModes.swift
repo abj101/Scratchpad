@@ -50,6 +50,82 @@ public enum PenKey: String, CaseIterable, Codable {
     }
 }
 
+/// What happens to recognized text in Write mode. Math is independent.
+public enum WritingAssistance: String, CaseIterable, Codable {
+    /// Recognized characters as they are; spaces only from the trackpad button.
+    case off
+    /// Spaces between words and after punctuation. Never changes a letter.
+    case spaces
+    /// Spaces, capitals, spelling corrections and sentence proofreading.
+    case full
+
+    public var displayName: String {
+        switch self {
+        case .off: "Off"
+        case .spaces: "Spaces only"
+        case .full: "Spaces and corrections"
+        }
+    }
+}
+
+/// Where letters are written on the trackpad, with the buttons around that area.
+public enum WritingHand: String, CaseIterable, Codable {
+    /// The area sits bottom right, with Next and Close at the left.
+    case left
+    /// The whole height, with Next at the left and Close at the top right.
+    case center
+    /// The area sits bottom left, with Next and Close at the right.
+    case right
+
+    public var displayName: String {
+        switch self {
+        case .left: "Left-handed"
+        case .center: "Centered"
+        case .right: "Right-handed"
+        }
+    }
+}
+
+/// A two- or three-finger swipe on the trackpad while writing.
+public enum WritingSwipe: String, CaseIterable, Codable {
+    case twoLeft, twoRight, twoUp, twoDown, threeLeft, threeRight, threeUp, threeDown
+
+    public static let twoFinger: [WritingSwipe] = [.twoLeft, .twoRight, .twoUp, .twoDown]
+    public static let threeFinger: [WritingSwipe] = [.threeLeft, .threeRight, .threeUp, .threeDown]
+
+    public var directionName: String {
+        switch self {
+        case .twoLeft, .threeLeft: "Swipe left"
+        case .twoRight, .threeRight: "Swipe right"
+        case .twoUp, .threeUp: "Swipe up"
+        case .twoDown, .threeDown: "Swipe down"
+        }
+    }
+
+    /// The swipe of `fingers` fingers along (`dx`, `dy`), y up. Nil for another count or a diagonal.
+    init?(fingers: Int, dx: CGFloat, dy: CGFloat) {
+        guard fingers == 2 || fingers == 3, max(abs(dx), abs(dy)) >= 1.5 * min(abs(dx), abs(dy)) else { return nil }
+        let set = fingers == 2 ? Self.twoFinger : Self.threeFinger
+        self = abs(dx) > abs(dy) ? (dx < 0 ? set[0] : set[1]) : (dy > 0 ? set[2] : set[3])
+    }
+}
+
+/// What a trackpad button or swipe does while writing.
+public enum WritingAction: String, CaseIterable, Codable {
+    case none, space, delete, newLine, toggleMath, close
+
+    public var displayName: String {
+        switch self {
+        case .none: "Nothing"
+        case .space: "Space / Next"
+        case .delete: "Delete"
+        case .newLine: "New line"
+        case .toggleMath: "Switch text / math"
+        case .close: "Close writing"
+        }
+    }
+}
+
 /// Screen-bottom alignment, or a writing panel attached to the note.
 public enum WritingPanelPlacement: String, CaseIterable, Codable {
     case left, middle, right, attached
@@ -109,9 +185,11 @@ public struct TouchSample: Equatable {
     public var normalized: CGPoint
     /// Physical trackpad size in points; `.zero` if unknown.
     public var deviceSize: CGSize
+    /// The system takes it for a resting thumb or palm.
+    public var isResting: Bool
 
-    public init(id: AnyHashable, normalized: CGPoint, deviceSize: CGSize = .zero) {
-        self.id = id; self.normalized = normalized; self.deviceSize = deviceSize
+    public init(id: AnyHashable, normalized: CGPoint, deviceSize: CGSize = .zero, isResting: Bool = false) {
+        self.id = id; self.normalized = normalized; self.deviceSize = deviceSize; self.isResting = isResting
     }
 }
 

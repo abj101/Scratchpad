@@ -71,10 +71,25 @@ final class TextBlockView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
         }
     }
 
-    var defaultFontSize: CGFloat = TextFormatting.bodySize {
-        didSet {
-            if textStorage.length == 0 { textView.typingAttributes = TextFormatting.defaultAttributes(fontSize: defaultFontSize) }
+    var defaultFontSize: CGFloat = TextFormatting.bodySize { didSet { resetEmptyTypingAttributes() } }
+    /// The pen color; new text is typed in it.
+    var textColor: NSColor = TextFormatting.inkColor { didSet { resetEmptyTypingAttributes() } }
+
+    private func resetEmptyTypingAttributes() {
+        if textStorage.length == 0 {
+            textView.typingAttributes = TextFormatting.defaultAttributes(fontSize: defaultFontSize, color: textColor)
         }
+    }
+
+    /// Recolors the selection (undoably) and what is typed next.
+    func applyTextColor(_ color: NSColor) {
+        textColor = color
+        let range = textView.selectedRange()
+        if range.length > 0, textView.isEditable, textView.shouldChangeText(in: range, replacementString: nil) {
+            textStorage.addAttribute(.foregroundColor, value: color, range: range)
+            textView.didChangeText()
+        }
+        textView.typingAttributes[.foregroundColor] = color
     }
 
     var textStorage: NSTextStorage { textView.textStorage ?? NSTextStorage() }
@@ -164,7 +179,7 @@ final class TextBlockView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
 
     func setContents(_ string: NSAttributedString) {
         textStorage.setAttributedString(string)
-        if string.length == 0 { textView.typingAttributes = TextFormatting.defaultAttributes(fontSize: defaultFontSize) }
+        resetEmptyTypingAttributes()
         relayout()
     }
 
@@ -251,6 +266,164 @@ final class TextBlockView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
         return CGRect(x: (rect.minX + Self.inset.width) * scale,
                       y: (rect.minY + Self.inset.height) * scale,
                       width: 0, height: rect.height * scale)
+    }
+
+    // MARK: Provisional highlight
+
+    /// Scribe's text-mode word box: the same gray rounded box as the live math field, behind the text.
+    private lazy var provisionalHighlight: NSView = {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.10).cgColor
+        view.layer?.cornerRadius = 6
+        view.alphaValue = 0
+        addSubview(view, positioned: .below, relativeTo: textView)
+        return view
+    }()
+
+    /// The section being written, as last set.
+    private var editRange: NSRange?
+    /// Text is shown up to here, a character index; the `revealFade` characters behind it are fading in.
+    private var revealPosition: Double = 0
+    private var revealTimer: Timer?
+    private var lastRevealTick: CFTimeInterval = 0
+    /// The section's end and the storage length as of the last update, and where the text
+    /// still fading in starts.
+    private var lastEditEnd = 0
+    private var lastStorageLength = 0
+    private var revealFrom = 0
+    private static let revealFade = 2.0
+    /// Where the box is heading: the whole section. It eases there while the text fills in.
+    private var boxTarget: CGRect?
+    /// Seconds for the box to cover most of the way to its target.
+    private static let boxTimeConstant: CFTimeInterval = 0.1
+
+    /// Box the section being written, `range`, on the caret's line only (leading spaces skipped).
+    /// New text at its end appears one character at a time, fading in, while the box glides to
+    /// fit. An empty range is a small box at the caret, like an empty math field; nil fades it out.
+    func setEditHighlight(_ range: NSRange?) {
+        editRange = range
+        (textView.layoutManager as? EquationLayoutManager)?.characterAlpha = range == nil ? nil : { [weak self] in
+            self?.revealAlpha(at: $0) ?? 1
+        }
+        guard let range, NSMaxRange(range) <= textStorage.length else {
+            stopTimer()
+            textView.needsDisplay = true
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.15; provisionalHighlight.animator().alphaValue = 0 }
+            return
+        }
+        let end = NSMaxRange(range)
+        if end > lastEditEnd {
+            // New text fades in from the old end; text still fading keeps its place.
+            if revealPosition > Double(lastEditEnd) { revealPosition = Double(lastEditEnd); revealFrom = lastEditEnd }
+        } else {
+            revealPosition = min(revealPosition, Double(end) + Self.revealFade)
+            revealFrom = min(revealFrom, end)
+        }
+        revealPosition = max(revealPosition, Double(range.location))
+        lastEditEnd = end
+        lastStorageLength = textStorage.length
+        updateBoxTarget()
+        textView.needsDisplay = true
+        startTimer()
+    }
+
+    /// Drawing alpha for character `i`. Text that arrived since the last update stays hidden until
+    /// the update reaches here (no flash of the whole word first); text past the front is hidden,
+    /// text just behind it is fading in.
+    private func revealAlpha(at i: Int) -> CGFloat {
+        guard let range = editRange else { return 1 }
+        let arrived = textStorage.length - lastStorageLength
+        if arrived > 0, i >= lastEditEnd, i < lastEditEnd + arrived { return 0 }
+        guard i >= max(revealFrom, range.location), i < lastEditEnd else { return 1 }
+        return CGFloat(min(1, max(0, (revealPosition - Double(i)) / Self.revealFade)))
+    }
+
+    private var isRevealing: Bool { editRange != nil && revealPosition < Double(lastEditEnd) + Self.revealFade }
+
+    private var boxSettled: Bool {
+        guard let target = boxTarget else { return true }
+        let f = provisionalHighlight.frame
+        return abs(f.minX - target.minX) < 0.3 && abs(f.maxX - target.maxX) < 0.3
+            && abs(f.minY - target.minY) < 0.3 && abs(f.maxY - target.maxY) < 0.3
+    }
+
+    private func startTimer() {
+        guard revealTimer == nil, isRevealing || !boxSettled else { return }
+        lastRevealTick = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        revealTimer = timer
+    }
+
+    private func stopTimer() {
+        revealTimer?.invalidate()
+        revealTimer = nil
+    }
+
+    private func tick() {
+        let now = CACurrentMediaTime()
+        let dt = now - lastRevealTick
+        lastRevealTick = now
+        if isRevealing {
+            // One at a time, quicker the more is waiting so a whole phrase still lands promptly.
+            let end = Double(lastEditEnd)
+            revealPosition = min(end + Self.revealFade, revealPosition + max(30, (end - revealPosition) * 5) * dt)
+            textView.needsDisplay = true
+        }
+        if let target = boxTarget {
+            let f = provisionalHighlight.frame
+            let k = CGFloat(1 - exp(-dt / Self.boxTimeConstant))
+            provisionalHighlight.frame = boxSettled ? target : CGRect(
+                x: f.minX + (target.minX - f.minX) * k, y: f.minY + (target.minY - f.minY) * k,
+                width: f.width + (target.width - f.width) * k, height: f.height + (target.height - f.height) * k)
+        }
+        if !isRevealing && boxSettled { stopTimer() }
+    }
+
+    /// The box around the whole section on the caret's line, one line tall.
+    private func updateBoxTarget() {
+        guard let range = editRange, let manager = textView.layoutManager,
+              let container = textView.textContainer else { return }
+        let string = textStorage.string as NSString
+        let end = NSMaxRange(range)
+        manager.ensureLayout(for: container)
+        var box = range
+        // A section that wrapped shows only where writing continues; one after a line break is empty.
+        if end > 0, string.character(at: end - 1) == 10 {
+            box = NSRange(location: end, length: 0)
+        } else if box.length > 0 {
+            var lineGlyphs = NSRange()
+            manager.lineFragmentRect(forGlyphAt: manager.glyphIndexForCharacter(at: end - 1), effectiveRange: &lineGlyphs)
+            let start = max(box.location, manager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil).location)
+            box = NSRange(location: start, length: end - start)
+        }
+        while box.length > 0, string.character(at: box.location) == 32 { box.location += 1; box.length -= 1 }
+        var rect: CGRect
+        if box.length > 0 {
+            let glyphs = manager.glyphRange(forCharacterRange: box, actualCharacterRange: nil)
+            let line = manager.lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+            let ink = manager.boundingRect(forGlyphRange: glyphs, in: container)
+            rect = CGRect(x: ink.minX + textView.textContainerOrigin.x, y: line.minY + textView.textContainerOrigin.y,
+                          width: ink.width, height: line.height)
+            rect = convert(rect, from: textView)
+        } else {
+            let caret = box.location >= string.length ? endCaretRect() : {
+                let glyph = manager.glyphIndexForCharacter(at: box.location)
+                let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let x = manager.location(forGlyphAt: glyph).x + line.minX
+                return CGRect(x: (x + Self.inset.width) * scale, y: (line.minY + Self.inset.height) * scale,
+                              width: 0, height: line.height * scale)
+            }()
+            rect = CGRect(x: caret.minX / scale, y: caret.minY / scale, width: 8, height: caret.height / scale)
+        }
+        let highlight = provisionalHighlight
+        let target = rect.insetBy(dx: -3, dy: 0)
+        if highlight.alphaValue == 0 {
+            highlight.frame = CGRect(x: target.minX, y: target.minY, width: 0, height: target.height)
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.18; highlight.animator().alphaValue = 1 }
+        }
+        boxTarget = target
     }
 
     /// Re-run layout for the current width and resize the frame to fit.
@@ -441,8 +614,30 @@ final class TextBlockView: NSView, NSTextViewDelegate, NSTextStorageDelegate {
 /// Temporary drawing state must never leak into saving, clipboard, or undo.
 private final class EquationLayoutManager: NSLayoutManager {
     var editingEquationID: UUID?
+    /// Scribe's reveal: drawing alpha by character index (0 skips the glyph). Drawing only.
+    var characterAlpha: ((Int) -> CGFloat)?
 
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let characterAlpha, let ctx = NSGraphicsContext.current?.cgContext else {
+            return drawShownGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        }
+        // Runs of equal alpha: opaque ones draw as usual, hidden ones are skipped.
+        var start = glyphsToShow.location
+        while start < NSMaxRange(glyphsToShow) {
+            let alpha = characterAlpha(characterIndexForGlyph(at: start))
+            var end = start + 1
+            while end < NSMaxRange(glyphsToShow), characterAlpha(characterIndexForGlyph(at: end)) == alpha { end += 1 }
+            if alpha > 0 {
+                ctx.saveGState()
+                ctx.setAlpha(alpha)
+                drawShownGlyphs(forGlyphRange: NSRange(location: start, length: end - start), at: origin)
+                ctx.restoreGState()
+            }
+            start = end
+        }
+    }
+
+    private func drawShownGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         guard let id = editingEquationID, let textStorage else {
             super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
             return
@@ -500,6 +695,7 @@ private final class BlockTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) { applyCursor { super.mouseMoved(with: event) } }
 
     private func applyCursor(otherwise native: () -> Void) {
+        guard !CanvasRuntime.isHeadless else { return }
         if let cursor = canvasCursor?() { return cursor.set() }
         guard isEditable, let window, let content = window.contentView,
               let hit = content.hitTest(content.convert(window.mouseLocationOutsideOfEventStream, from: nil)),
@@ -572,16 +768,16 @@ private final class BlockTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        if NSPasteboard.general.data(forType: ClipboardPayload.pasteboardType) != nil,
+        if CanvasRuntime.pasteboard.data(forType: ClipboardPayload.pasteboardType) != nil,
            onPasteCanvasObjects?() == true { return }
-        if let data = NSPasteboard.general.data(forType: Self.attributedEquationType),
+        if let data = CanvasRuntime.pasteboard.data(forType: Self.attributedEquationType),
            let attributed = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [NSAttributedString.self, NSMutableAttributedString.self,
                     EquationAttachment.self, NSTextAttachment.self, NSFont.self, NSColor.self, NSParagraphStyle.self], from: data),
            let attributed = attributed as? NSAttributedString, attributed.length > 0 {
             insertPastedEquationText(attributed.duplicatingEquations())
             return
         }
-        if let data = NSPasteboard.general.data(forType: .rtfd),
+        if let data = CanvasRuntime.pasteboard.data(forType: .rtfd),
            let attributed = try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtfd], documentAttributes: nil),
            attributed.length > 0 {
             insertPastedEquationText(attributed.duplicatingEquations())
@@ -653,7 +849,7 @@ private final class BlockTextView: NSTextView {
         let selected = textStorage.attributedSubstring(from: range).duplicatingEquations()
         guard let data = try? selected.data(from: NSRange(location: 0, length: selected.length),
                                             documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd]) else { return false }
-        let pasteboard = NSPasteboard.general
+        let pasteboard = CanvasRuntime.pasteboard
         pasteboard.clearContents()
         if let archive = try? NSKeyedArchiver.archivedData(withRootObject: selected, requiringSecureCoding: true) {
             pasteboard.setData(archive, forType: Self.attributedEquationType)

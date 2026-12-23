@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import CanvasKit
 
@@ -60,7 +61,6 @@ final class ScribeAlignmentTests: XCTestCase {
         }
     }
 
-
     func test_polish_spacingEdits_onlySplitUnknownWords() {
         do {
             let isWord = dictionary(["hello", "world", "how", "are", "you"])
@@ -86,7 +86,6 @@ final class ScribeAlignmentTests: XCTestCase {
             XCTAssertEqual(ScribePolish.merge(polished: "How are you", raw: "howar you", isWord: isWord), "How are you")
         }
     }
-
 
     func test_polish_largeEdits_revertsRejectedGroups() {
         do {
@@ -128,7 +127,6 @@ final class ScribeAlignmentTests: XCTestCase {
             XCTAssertNil(ScribePolish.merge(polished: "hello", raw: "", isWord: isWord))
         }
     }
-
 
     func test_polish_numbers_preservesIdentifiers() {
         do {
@@ -189,14 +187,12 @@ final class ScribeAlignmentTests: XCTestCase {
         }
     }
 
-
     func test_scribeAlignment_ordinaryCapitalizationAnd_punctuationRemainAllowed() {
         let isWord = dictionary(["hello", "there"])
         XCTAssertTrue(ScribePolish.accepts(polished: "Hello, there!", raw: "hello there", isWord: isWord))
         // Capitals the writer chose are kept: lowering one is not accepted as-is.
         XCTAssertFalse(ScribePolish.accepts(polished: "hello there", raw: "Hello there", isWord: isWord))
     }
-
 
 }
 
@@ -228,9 +224,6 @@ final class ScribeCapitalTests: XCTestCase {
 }
 
 #if DEBUG
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 /// Document Scribe's viewport follow, driven through the real path: settings → enterScribe →
 /// appendScribe → the chase. The chase is stepped by hand so the assertions don't race a
@@ -316,9 +309,6 @@ final class ScribeFollowTests: XCTestCase {
     }
 }
 #endif
-
-import XCTest
-@testable import CanvasKit
 
 final class ScribeFormattingTests: XCTestCase {
     /// Knows no words beyond the segmenter's function words, so tokens are only split at those.
@@ -422,7 +412,6 @@ final class ScribeFormattingTests: XCTestCase {
         }
     }
 
-
 }
 
 final class ScribeNameCapitalTests: XCTestCase {
@@ -442,11 +431,7 @@ final class ScribeNameCapitalTests: XCTestCase {
         }
     }
 
-
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class ScribeMathToggleTests: XCTestCase {
     func test_scribeMathToggle_math_keepsScribeLifecycleActive() throws {
@@ -461,51 +446,229 @@ final class ScribeMathToggleTests: XCTestCase {
     }
 
     func test_scribeZones_tapsAndDrags_routeInput() {
-        do {
-            let r = CGRect(x: 0, y: 0, width: 100, height: 50)
-            func rounded(_ zone: CGRect) -> [CGFloat] {
-                let w = WritingLayout.worldRect(ofZone: zone, in: r)
-                return [w.minX, w.minY, w.width, w.height].map { $0.rounded() }
-            }
-            XCTAssertEqual(rounded(WritingLayout.scribeAdvanceZone), [75, 0, 25, 50])
-            XCTAssertEqual(rounded(WritingLayout.scribeDeleteZone), [0, 0, 25, 50])
-        }
+        XCTAssertFalse(CanvasSettings().scribeMath, "writing starts in text")
         do {
             let (s, sink, taps) = source()
             s.penChanged(.down, timestamp: 0)
-            s.touchesChanged(touch(0.97, 0.5), timestamp: 1)
-            s.touchesChanged(touch(0.98, 0.5), timestamp: 1.1)
+            s.touchesChanged(touch(0.02, 0.6), timestamp: 1)
+            s.touchesChanged(touch(0.03, 0.6), timestamp: 1.1)
             s.touchesChanged([], timestamp: 1.2)
-            s.touchesChanged(touch(0.02, 0.2, id: 2), timestamp: 2)
+            s.touchesChanged(touch(0.97, 0.95, id: 2), timestamp: 2)
             s.touchesChanged([], timestamp: 2.1)
-            XCTAssertEqual(taps(), [0, 1])
+            XCTAssertEqual(taps(), [0, 1], "Next, then Close in the top-right corner")
             XCTAssertTrue(sink.events.isEmpty)
         }
         do {
+            // Hold and slide: release picks the zone under the finger, or none.
+            let (s, sink, taps) = source()
+            var active: [Int?] = []
+            s.buttonZones += WritingLayout.suggestionCells(2, in: WritingLayout.suggestionStrip(for: .center))
+            s.onActiveZoneChange = { active.append($1) }
+            s.penChanged(.down, timestamp: 0)
+            s.touchesChanged(touch(0.2, 0.9), timestamp: 1)
+            s.touchesChanged(touch(0.6, 0.9), timestamp: 2)
+            XCTAssertEqual(taps(), [], "nothing triggers before release")
+            s.touchesChanged([], timestamp: 3)
+            XCTAssertEqual(active, [2, 3, nil])
+            s.touchesChanged(touch(0.05, 0.3, id: 2), timestamp: 4)
+            s.touchesChanged(touch(0.5, 0.3, id: 2), timestamp: 5)
+            s.touchesChanged([], timestamp: 5.1)
+            XCTAssertEqual(taps(), [3], "dragging off a button cancels")
+            XCTAssertTrue(sink.events.isEmpty)
+        }
+        do {
+            // The finger that was resting when the writing area appeared triggers nothing when it lifts.
             let (s, _, taps) = source()
-            s.touchesChanged(touch(0.02, 0.8), timestamp: 1)
-            s.touchesChanged([], timestamp: 1.1)
-            XCTAssertEqual(taps(), [1])
-        }
-        do {
-            let (s, sink, taps) = source()
-            s.penChanged(.down, timestamp: 0)
-            s.touchesChanged(touch(0.97, 0.5), timestamp: 1)
-            s.touchesChanged([], timestamp: 2)
-            s.touchesChanged(touch(0.97, 0.5, id: 2), timestamp: 3)
-            s.touchesChanged(touch(0.3, 0.5, id: 2), timestamp: 3.1)
-            s.touchesChanged([], timestamp: 3.2)
+            s.requireLift(at: 1)
+            s.touchesChanged(touch(0.05, 0.5), timestamp: 1.1)
+            s.touchesChanged([], timestamp: 3)
             XCTAssertEqual(taps(), [])
-            XCTAssertTrue(sink.events.isEmpty)
         }
-        do {
+        for (x, y) in [(0.5, 0.05), (0.97, 0.3), (0.4, 0.95)] as [(CGFloat, CGFloat)] {
+            // The top edge too, while it has nothing to pick.
             let (s, sink, taps) = source()
             s.penChanged(.down, timestamp: 0)
-            s.touchesChanged(touch(0.5, 0.05), timestamp: 1)
+            s.touchesChanged(touch(x, y), timestamp: 1)
             s.touchesChanged([], timestamp: 1.1)
             XCTAssertEqual(taps(), [])
             XCTAssertEqual(sink.phases, [.began, .ended])
         }
+    }
+
+    @MainActor func test_suggestions_tapOnTheTrackpadPicks_andGiveWayWhileWriting() throws {
+        _ = NSApplication.shared
+        let settings = CanvasSettings()
+        settings.handwritingToText = true
+        settings.writingHand = .right
+        let scroll = CanvasScrollView(model: CanvasModel(), settings: settings, layout: .canvas)
+        scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let window = makeOffscreenWindow(for: scroll)
+        defer { window.close() }
+        settings.inputMode = .write
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let view = scroll.canvasView, bar = scroll.suggestionBar
+        var picked: [String] = []
+        view.writtenLetters = []
+        bar.onSelect = { picked.append($0) }
+        bar.candidates = ["a", "b"]
+        XCTAssertEqual(view.tabletSource.buttonZones.count, 4)
+        let zone = view.tabletSource.buttonZones[3]
+        view.handleTouches([], timestamp: 0.5)
+        view.handleTouches(touch(zone.midX, zone.midY), timestamp: 1)
+        view.handleTouches([], timestamp: 1.1)
+        for _ in 0..<50 where picked.isEmpty { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(picked, ["b"])
+        // The bar is drawn where the trackpad's strip maps to on the panel.
+        XCTAssertEqual(bar.frame.minX, scroll.writingPanel.frame.minX, accuracy: 1)
+        XCTAssertEqual(bar.frame.width, scroll.writingPanel.frame.width * 0.8, accuracy: 1)
+        view.pendingLetter = [Stroke(points: [StrokePoint(x: 0, y: 0, t: 0)], color: .black, width: 1)]
+        XCTAssertEqual(view.tabletSource.buttonZones.count, 2)
+        view.pendingLetter = []
+        XCTAssertEqual(view.tabletSource.buttonZones.count, 4)
+        bar.message = "Couldn't read that"
+        XCTAssertEqual(view.tabletSource.buttonZones.count, 2)
+    }
+
+    func test_handedLayouts_writingAreaMapsOntoCellAndButtonsSurroundIt() {
+        let cell = LetterCell(margin: 40, top: 60, height: 32, deviceAspect: 1.6)
+        for hand in WritingHand.allCases {
+            let mapping = TabletMapping(visibleWorldRect: WritingLayout.trackpadRect(for: cell, hand: hand), inset: 0)
+            let area = WritingLayout.writingArea(for: hand)
+            let topLeft = mapping.worldPoint(normalized: CGPoint(x: area.minX, y: area.maxY))
+            let bottomRight = mapping.worldPoint(normalized: CGPoint(x: area.maxX, y: area.minY))
+            XCTAssertEqual(topLeft.x, cell.rect.minX, accuracy: 0.001, "\(hand)")
+            XCTAssertEqual(topLeft.y, cell.rect.minY, accuracy: 0.001, "\(hand)")
+            XCTAssertEqual(mapping.activeRect.width / mapping.activeRect.height, 1.6, accuracy: 0.001, "ink keeps its shape, \(hand)")
+            XCTAssertEqual(bottomRight.y, cell.rect.maxY, accuracy: 0.001, "\(hand)")
+            guard hand != .center else { continue }
+            let zones = WritingLayout.scribeZones(for: hand) + [WritingLayout.suggestionStrip(for: hand)]
+            for zone in zones { XCTAssertTrue(zone.intersection(area.insetBy(dx: 0.001, dy: 0.001)).isEmpty, "\(hand)") }
+            XCTAssertEqual(zones.reduce(0) { $0 + $1.width * $1.height } + area.width * area.height, 1, accuracy: 0.001)
+        }
+        XCTAssertLessThan(WritingLayout.scribeZones(for: .left)[0].midX, 0.5)
+        XCTAssertGreaterThan(WritingLayout.scribeZones(for: .right)[0].midX, 0.5)
+    }
+
+    func test_swipes_fireOnceAndDropTheirInk() {
+        func made(_ fingers: Int, _ dx: CGFloat, _ dy: CGFloat) -> ([WritingSwipe], [PenPhase]) {
+            let (s, sink, taps) = source()
+            var swipes: [WritingSwipe] = []
+            s.swipes = Set(WritingSwipe.allCases)
+            s.onSwipe = { swipes.append($0) }
+            s.penChanged(.down, timestamp: 0)
+            for step in 0...10 {
+                // The first finger lands a moment before the rest.
+                let count = step == 0 ? 1 : fingers, k = CGFloat(step) / 10
+                s.touchesChanged((0..<count).map { TouchSample(id: AnyHashable($0),
+                    normalized: CGPoint(x: 0.4 + 0.1 * CGFloat($0) + dx * k, y: 0.5 + dy * k)) }, timestamp: 1 + 0.02 * Double(step))
+            }
+            s.touchesChanged(touch(0.4 + dx, 0.5 + dy, id: 0), timestamp: 1.3)
+            s.touchesChanged([], timestamp: 1.4)
+            XCTAssertEqual(taps(), [])
+            return (swipes, sink.phases.filter { $0 != .moved })
+        }
+        for (fingers, dx, dy, swipe) in [(2, -0.2, 0, .twoLeft), (2, 0.2, 0, .twoRight), (2, 0, 0.3, .twoUp), (2, 0, -0.3, .twoDown),
+                                         (3, -0.2, 0, .threeLeft), (3, 0, 0.3, .threeUp)] as [(Int, CGFloat, CGFloat, WritingSwipe)] {
+            let (swipes, phases) = made(fingers, dx, dy)
+            XCTAssertEqual(swipes, [swipe])
+            XCTAssertEqual(phases, [], "not even the first finger inks, \(swipe)")
+        }
+    }
+
+    func test_swipes_palm_keepsWriting() {
+        // Far from the finger (landing with it or before it), flagged by the system, or brushing
+        // the pad next to a stroke well under way.
+        for (name, x, y, resting, from) in [("far", 0.7, 0.05, false, 1), ("before", 0.7, 0.05, false, -1),
+                                            ("resting", 0.5, 0.4, true, 1), ("late", 0.6, 0.4, false, 8)] as [(String, CGFloat, CGFloat, Bool, Int)] {
+            let (s, sink, _) = source()
+            s.swipes = Set(WritingSwipe.allCases)
+            s.onSwipe = { XCTFail("\(name) \($0)") }
+            s.penChanged(.down, timestamp: 0)
+            let palm = [TouchSample(id: AnyHashable(9), normalized: CGPoint(x: x, y: y), isResting: resting)]
+            if from < 0 { s.touchesChanged(palm, timestamp: 0.98) }
+            for step in 0...10 {
+                s.touchesChanged(touch(0.35 + 0.03 * CGFloat(step), 0.65) + (step >= from ? palm : []), timestamp: 1 + 0.04 * Double(step))
+            }
+            XCTAssertEqual(s.hoverPoints.count, 1, name)
+            s.touchesChanged(palm, timestamp: 1.5)
+            s.touchesChanged([], timestamp: 1.6)
+            XCTAssertEqual(sink.phases.filter { $0 != .moved }, [.began, .ended], name)
+            XCTAssertEqual(s.hoverPoints, [], name)
+        }
+    }
+
+    /// From a trackpad log: a lifted finger reported down once more, with or without a second lift.
+    func test_swipe_echoOfALiftedFinger_leavesNoDotAndNoInk() {
+        for liftIsReported in [true, false] {
+            let (s, sink, _) = source()
+            var swipes: [WritingSwipe] = []
+            s.swipes = Set(WritingSwipe.allCases)
+            s.onSwipe = { swipes.append($0) }
+            s.penChanged(.down, timestamp: 0)
+            func swipeLeft(at t: TimeInterval, id: Int) {
+                for step in 0...8 {
+                    let x = 0.45 - 0.013 * CGFloat(step)
+                    s.touchesChanged(touch(x, 0.5, id: id) + touch(x + 0.07, 0.29, id: id + 1), timestamp: t + 0.013 * Double(step))
+                }
+                s.touchesChanged([], timestamp: t + 0.112)
+            }
+            swipeLeft(at: 1, id: 1)
+            s.touchesChanged(touch(0.33, 0.51, id: 1), timestamp: 1.115)
+            XCTAssertEqual(s.hoverPoints, [], "the dot doesn't come back")
+            if liftIsReported { s.touchesChanged([], timestamp: 1.117) }
+            XCTAssertEqual(sink.phases, [])
+            swipeLeft(at: 1.25, id: 3)
+            XCTAssertEqual(swipes, [.twoLeft, .twoLeft])
+            s.touchesChanged(touch(0.4, 0.5, id: 5), timestamp: 1.6)
+            s.touchesChanged(touch(0.5, 0.5, id: 5), timestamp: 1.7)
+            s.touchesChanged([], timestamp: 1.8)
+            XCTAssertEqual(sink.phases.filter { $0 != .moved }, [.began, .ended], "writing goes on")
+        }
+    }
+
+    func test_swipeTrail_fadesAwayOnlyAfterFingersLift() {
+        let view = SwipeTrailView(frame: CGRect(x: 0, y: 0, width: 100, height: 60))
+        view.show([1: CGPoint(x: 10, y: 10), 2: CGPoint(x: 30, y: 10)], at: 1)
+        view.advance(to: 5)
+        XCTAssertFalse(view.isIdle, "a finger holding still keeps its dot")
+        view.show([:], at: 5)
+        view.advance(to: 5 + SwipeTrailView.tailTime)
+        XCTAssertTrue(view.isIdle)
+    }
+
+    func test_multiTouch_withoutSwipe_showsEachFingerAndNeverInks() {
+        let (s, sink, _) = source()
+        s.swipes = Set(WritingSwipe.allCases)
+        s.onSwipe = { XCTFail("\($0)") }
+        s.penChanged(.down, timestamp: 0)
+        let a = touch(0.4, 0.5), b = touch(0.55, 0.52, id: 2)
+        s.touchesChanged(a, timestamp: 1)
+        s.touchesChanged(a + b, timestamp: 1.2) // a slow second finger
+        XCTAssertEqual(s.hoverPoints.count, 2)
+        s.touchesChanged(b, timestamp: 1.4) // they lift one by one
+        s.touchesChanged(touch(0.7, 0.6, id: 2), timestamp: 1.5)
+        s.touchesChanged([], timestamp: 1.6)
+        XCTAssertEqual(sink.phases, [])
+        XCTAssertEqual(s.hoverPoints, [])
+        // A quick dot is still ink.
+        s.touchesChanged(touch(0.4, 0.5, id: 3), timestamp: 2)
+        s.touchesChanged([], timestamp: 2.02)
+        XCTAssertEqual(sink.phases, [.began, .ended])
+    }
+
+    func test_writingSwipes_persistAndKeepDefaults() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = CanvasSettings()
+        let persistence = SettingsPersistence(settings: settings, defaults: defaults)
+        settings.writingSwipes[.twoUp] = WritingAction.none
+        let restored = CanvasSettings()
+        let restoredPersistence = SettingsPersistence(settings: restored, defaults: defaults)
+        XCTAssertEqual(restored.writingSwipes, settings.writingSwipes)
+        XCTAssertEqual(restored.writingSwipes[.twoUp], WritingAction.none)
+        XCTAssertEqual(restored.writingSwipes[.threeUp], .close)
+        withExtendedLifetime((persistence, restoredPersistence)) {}
     }
 
     // MARK: Zone taps
@@ -514,7 +677,7 @@ final class ScribeMathToggleTests: XCTestCase {
         let source = TabletInputSource(mapping: TabletMapping(visibleWorldRect: CGRect(x: 0, y: 0, width: 160, height: 100), inset: 0))
         let sink = RecordingSink()
         source.sink = sink
-        source.buttonZones = WritingLayout.scribeZones
+        source.buttonZones = WritingLayout.scribeZones()
         var taps: [Int] = []
         source.onZoneTap = { taps.append($0) }
         return (source, sink, { taps })
@@ -524,11 +687,7 @@ final class ScribeMathToggleTests: XCTestCase {
         [TouchSample(id: AnyHashable(id), normalized: CGPoint(x: x, y: y))]
     }
 
-
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class MockPolisher: TextPolisher {
     var isAvailable = true
@@ -609,9 +768,7 @@ final class ScribePolishTests: XCTestCase {
         }
     }
 
-
     /// The only test that depends on this Mac's spell checker.
-
 
     func test_scribeProcess_repair_preservesNamesAndAcceptedGroups() async {
         do {
@@ -645,7 +802,6 @@ final class ScribePolishTests: XCTestCase {
         }
     }
 
-
     func test_scribePolish_sentenceStart_capitalizes() {
         do {
             XCTAssertTrue(ScribePolish.startsSentence(after: ""))
@@ -662,7 +818,6 @@ final class ScribePolishTests: XCTestCase {
             XCTAssertEqual(ScribePolish.fallback(raw: "and more", context: "Hello"), "and more")
         }
     }
-
 
     func test_scribePolish_edits_ignoresInvalidRanges() {
         do {
@@ -688,7 +843,6 @@ final class ScribePolishTests: XCTestCase {
             XCTAssertEqual(ScribePolish.applying([], to: full, within: piece), "helo wrld")
         }
     }
-
 
     func test_scribePolish_context_isLastCharacters() {
         let long = String(repeating: "a", count: 500) + "end"
@@ -744,11 +898,9 @@ final class ScribePolishTests: XCTestCase {
         }
     }
 
-
     func test_scribePolish_systemAutocorrect_preservesLowercaseName() {
         XCTAssertEqual(ScribePolish.systemAutocorrect("I met", "ayush"), "ayush")
     }
-
 
     func test_scribePolish_queuePop_readyLimit() {
         var q = ScribeQueue()
@@ -837,7 +989,6 @@ final class ScribeSentenceRangeTests: XCTestCase {
         }
     }
 
-
     func test_scribeFormatting_recognizedPhrase_preservesTokenBoundaries() {
         do {
             XCTAssertEqual(ScribeText.formattedPhrase(raw: "hello world i am", context: ""), "Hello world I am")
@@ -887,7 +1038,6 @@ final class ScribeSentenceRangeTests: XCTestCase {
         }
     }
 
-
 }
 
 final class ScribeLockTests: XCTestCase {
@@ -928,11 +1078,7 @@ final class ScribeLockTests: XCTestCase {
         }
     }
 
-
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class ScribeSegmenterTests: XCTestCase {
     private let common: Set<String> = [
@@ -1010,7 +1156,6 @@ final class ScribeSegmenterTests: XCTestCase {
         }
     }
 
-
     func test_scribeSegmenter_candidatesAre_distinctAndOrdered() {
         let c = ScribeSegmenter.candidates("hereto", lexicon: lexicon(), limit: 3)
         XCTAssertGreaterThanOrEqual(c.count, 2)
@@ -1048,9 +1193,6 @@ final class ScribeSegmenterTests: XCTestCase {
     /// Uses this Mac's embedding and spell checker; the names are the whole point of the segmenter.
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class ScribeTextTests: XCTestCase {
     func test_scribeText_normalized_collapsesWhitespace() {
         XCTAssertEqual(ScribeText.normalized("  hello \n world "), "hello world")
@@ -1082,25 +1224,16 @@ final class ScribeTextTests: XCTestCase {
         }
     }
 
-
-    func test_scribeText_removing_lastWord() throws {
+    func test_scribeText_removing_lastCharacter() throws {
         func removed(_ text: String) -> String? {
-            ScribeText.removingLastWord(from: NSAttributedString(string: text))?.string
+            ScribeText.removingLastCharacter(from: NSAttributedString(string: text))?.string
         }
-        XCTAssertEqual(removed("hello world"), "hello")
-        XCTAssertEqual(removed("hello"), "")
-        XCTAssertEqual(removed("hello, world."), "hello,")
-        XCTAssertEqual(removed("hello   world"), "hello")
-        XCTAssertEqual(removed("hello world  "), "hello")
-        XCTAssertEqual(removed("hello world\n"), "hello world")
-        XCTAssertEqual(removed("hello\nworld"), "hello\n")
+        XCTAssertEqual(removed("hello world"), "hello worl")
+        XCTAssertEqual(removed("hello "), "hello")
         XCTAssertEqual(removed("hello\r\n"), "hello")
-        XCTAssertEqual(removed("  "), "")
+        XCTAssertEqual(removed("hi \u{1F44D}\u{1F3FD}"), "hi ")
+        XCTAssertEqual(removed("a"), "")
         XCTAssertNil(removed(""))
-        let styled = NSAttributedString(string: "a bc", attributes: [.underlineStyle: 1])
-        let rest = try XCTUnwrap(ScribeText.removingLastWord(from: styled))
-        XCTAssertEqual(rest.string, "a")
-        XCTAssertNotNil(rest.attribute(.underlineStyle, at: 0, effectiveRange: nil))
     }
 
     func test_scribeText_tail_behavior() {
@@ -1187,7 +1320,6 @@ final class ScribeTextTests: XCTestCase {
         }
     }
 
-
     func test_scribeText_modes_behavior() {
         XCTAssertTrue(InputMode.scribe.usesTabletInput)
         XCTAssertTrue(InputMode.scribe.usesLetterCell)
@@ -1195,9 +1327,6 @@ final class ScribeTextTests: XCTestCase {
         XCTAssertNotNil(InputMode.scribe.hint(penKey: .space, activation: .hold))
     }
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class ScribeWidthTests: XCTestCase {
     func test_scribeWidth_defaultWidth_andPersistence() throws {
@@ -1245,5 +1374,303 @@ final class ScribeWidthTests: XCTestCase {
         XCTAssertEqual(settings.width, 12.5)
         settings.inputMode = .pen
         XCTAssertEqual(settings.width, 3)
+    }
+}
+
+@MainActor
+final class InHouseScribeTests: XCTestCase {
+    func test_scribeFormatting_correctsAfterSplittingAndPreservesPicks() {
+        let lexicon = ScribeLexicon(isCommon: { ["world", "ready"].contains($0) })
+        let text = ScribeText.formattedPhrase(raw: "helloworld!i am teh teh", context: "",
+                                             lexicon: lexicon, picked: [15]) { context, word in
+            if word == "teh" {
+                XCTAssertEqual(context, "Hello world! I am teh")
+                return "the"
+            }
+            return word
+        }
+        XCTAssertEqual(text, "Hello world! I am teh the")
+    }
+
+    func test_inHouseScribe_formatsContinuousLineOnCommit() throws {
+        _ = NSApplication.shared
+        let model = CanvasModel()
+        let settings = CanvasSettings()
+        settings.writingAssistance = .full
+        let view = CanvasView(model: model, settings: settings)
+        view.scribePolisher = nil
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let window = makeOffscreenWindow(for: view)
+        defer { window.close() }
+        view.useScribeTextForTesting()
+        let cell = LetterCell(margin: 100, top: 100, height: 32)
+        view.writingCell = cell
+        view.writtenLetters = "howareyou.iam".map { letter in
+            CanvasView.WrittenLetter(id: UUID(), ids: [], before: cell, after: cell,
+                                     likelihoods: [String(letter): 1])
+        }
+        view.commitScribeLineForTesting()
+        XCTAssertEqual(model.textBlocks.first?.plainText, "How are you. I am")
+    }
+
+    func test_aiWriting_nextAfterLastLetter_showsAndKeepsTheSpace() {
+        _ = NSApplication.shared
+        let model = CanvasModel()
+        let settings = CanvasSettings()
+        settings.writingAssistance = .full
+        let view = CanvasView(model: model, settings: settings)
+        view.scribePolisher = nil
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let window = makeOffscreenWindow(for: view)
+        defer { window.close() }
+        view.useScribeTextForTesting()
+        let cell = LetterCell(margin: 100, top: 100, height: 32)
+        view.writingCell = cell
+        func letters(_ raw: String) {
+            view.writtenLetters = raw.map { letter in
+                CanvasView.WrittenLetter(id: UUID(), ids: [], before: cell, after: cell,
+                                         likelihoods: [String(letter): 1])
+            }
+        }
+        letters("hi")
+        view.scribeWordSpaceForTesting()
+        XCTAssertEqual(view.scribeProvisional?.text, "Hi ", "the space shows as soon as Next is tapped")
+        view.commitScribeLineForTesting()
+        XCTAssertEqual(model.textBlocks.first?.plainText, "Hi ", "and survives the idle commit")
+        view.writingCell = cell
+        letters("there")
+        view.commitScribeLineForTesting()
+        XCTAssertEqual(model.textBlocks.first?.plainText, "Hi there")
+    }
+
+    func test_writingWithoutAssistance_insertsOnlyExplicitSpaces() {
+        _ = NSApplication.shared
+        let model = CanvasModel()
+        let settings = CanvasSettings()
+        settings.writingAssistance = .off
+        let view = CanvasView(model: model, settings: settings)
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let window = makeOffscreenWindow(for: view)
+        defer { window.close() }
+        view.useScribeTextForTesting()
+        let cell = LetterCell(margin: 100, top: 100, height: 32)
+        view.writingCell = cell
+        func write(_ raw: String) {
+            view.writtenLetters = raw.map { letter in
+                CanvasView.WrittenLetter(id: UUID(), ids: [], before: cell, after: cell,
+                                         likelihoods: [String(letter): 1])
+            }
+            view.commitScribeLineForTesting()
+        }
+        write("hi")
+        write("myname")
+        view.scribeWordSpaceForTesting()
+        view.scribeWordSpaceForTesting()
+        write("teh")
+        XCTAssertEqual(model.textBlocks.first?.plainText, "himyname  teh")
+    }
+
+    func test_spacesOnly_addsSpacesAndKeepsLettersAsWritten() {
+        _ = NSApplication.shared
+        let model = CanvasModel()
+        let settings = CanvasSettings()
+        XCTAssertEqual(settings.writingAssistance, .spaces)
+        XCTAssertFalse(settings.autoCapitalize)
+        let view = CanvasView(model: model, settings: settings)
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let window = makeOffscreenWindow(for: view)
+        defer { window.close() }
+        view.useScribeTextForTesting()
+        let cell = LetterCell(margin: 100, top: 100, height: 32)
+        view.writingCell = cell
+        func write(_ letters: [[String: Double]]) {
+            view.writtenLetters = letters.map {
+                CanvasView.WrittenLetter(id: UUID(), ids: [], before: cell, after: cell, likelihoods: $0)
+            }
+            view.commitScribeLineForTesting()
+        }
+        write("howareyou.iam".map { [String($0): 1] })
+        XCTAssertEqual(model.textBlocks.first?.plainText, "how are you. i am")
+        // "teh" stays, even where the model's second choices would spell a word.
+        write([["t": 1], ["e": 0.6, "h": 0.4], ["h": 0.6, "e": 0.4]])
+        XCTAssertEqual(model.textBlocks.first?.plainText, "how are you. i am teh")
+        view.scribeWordSpaceForTesting()
+        XCTAssertEqual(model.textBlocks.first?.plainText, "how are you. i am teh ", "an explicit space shows at once")
+    }
+
+    func test_scribeDelete_removesOneCharacterAndWritingContinuesTheWord() {
+        _ = NSApplication.shared
+        for layout: NoteLayout in [.canvas, .document] {
+            let model = CanvasModel()
+            model.layout = layout
+            let settings = CanvasSettings()
+            settings.handwritingToText = true
+            let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
+            scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+            let view = scroll.canvasView
+            let window = makeOffscreenWindow(for: scroll)
+            defer { window.close() }
+            settings.inputMode = .write
+            view.useScribeTextForTesting()
+            let cell = LetterCell(margin: 100, top: 100, height: 32)
+            func write(_ raw: String) {
+                view.writingCell = cell
+                view.writtenLetters = raw.map {
+                    CanvasView.WrittenLetter(id: UUID(), ids: [], before: cell, after: cell, likelihoods: [String($0): 1])
+                }
+                view.commitScribeLineForTesting()
+            }
+            func text() -> String? { model.textBlocks.first?.plainText }
+            write("mykubectk")
+            let written = text() ?? ""
+            view.deleteLastLetter()
+            XCTAssertEqual(text(), String(written.dropLast()), "\(layout)")
+            write("l")
+            XCTAssertEqual(text(), written.dropLast() + "l", "no space inside the corrected word, \(layout)")
+            write("and")
+            XCTAssertEqual(text(), written.dropLast() + "l and", "\(layout)")
+        }
+    }
+
+    func test_spacedPhrase_continuesAWordSplitByAPause() {
+        let lexicon = ScribeLexicon(isCommon: { ["hello", "day", "today", "world"].contains($0) })
+        func spaced(_ raw: String, _ context: String, caps: Bool = false) -> String {
+            ScribeText.spacedPhrase(raw: raw, context: context, lexicon: lexicon, capitalizes: caps)
+        }
+        XCTAssertEqual(spaced("lo", "hel"), "lo")
+        XCTAssertEqual(spaced("lo,world", "hel"), "lo, world")
+        XCTAssertEqual(spaced("loworld", "say hel"), "lo world")
+        XCTAssertEqual(spaced("lo", "hel "), "lo", "an explicit space is kept")
+        XCTAssertEqual(spaced("day", "to"), " day", "two whole words stay apart")
+        XCTAssertEqual(spaced("world", "hello"), " world")
+        XCTAssertEqual(spaced("hello.iam", ""), "hello. i am")
+        XCTAssertEqual(spaced("hello.iam", "", caps: true), "Hello. I am")
+    }
+
+    func test_possessiveBeatsPauseInsideKnownWord() {
+        XCTAssertEqual(ScribePolish.merge(polished: "Hi, my name is Ayush.", raw: "Hi myna me is Ayush",
+                                           isWord: { _ in true }), "Hi, my name is Ayush.")
+        let raw = "mynameisAyush"
+        var pauses = Array(repeating: 0.2, count: raw.count)
+        pauses[4] = 1.2
+        XCTAssertEqual(ScribeText.formattedPhrase(raw: raw, context: "Hi", pauses: pauses,
+                                                   autocorrect: ScribePolish.systemAutocorrect), " my name is Ayush")
+        let lexicon = ScribeLexicon(isCommon: { ["myna", "name"].contains($0) })
+        XCTAssertEqual(ScribeSegmenter.segment("myname", lexicon: lexicon, pauses: Array(pauses.prefix(6))), "my name")
+        XCTAssertEqual(ScribeSegmenter.segment("myna me", lexicon: lexicon), "myna me")
+    }
+
+    /// Suggestions outlive the typed line and correct it in place, until the next stroke starts.
+    func test_suggestions_stayAfterTheLineIsTyped_untilTheNextStroke() throws {
+        _ = NSApplication.shared
+        for layout: NoteLayout in [.canvas, .document] {
+            let settings = CanvasSettings()
+            settings.handwritingToText = true
+            settings.writingAssistance = .off
+            let model = CanvasModel()
+            model.layout = layout
+            let scroll = CanvasScrollView(model: model, settings: settings, layout: layout)
+            scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+            let view = scroll.canvasView, bar = scroll.suggestionBar
+            let window = makeOffscreenWindow(for: scroll)
+            defer { window.close() }
+            settings.inputMode = .write
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
+            let classes = try ["glyph_u0041", "glyph_u0063"].map { id in try XCTUnwrap(vocabulary.classes.first { $0.id == id }) }
+            view.mathGlyphClassifier = MathGlyphClassifier(testClasses: classes, temperature: 1) { _, _, _ in [1, 0] }
+            var text: String { model.textBlocks.first?.plainText ?? "" }
+            func write() throws {
+                let cell = try XCTUnwrap(view.writingCell)
+                view.pendingLetter = [Stroke(points: [StrokePoint(x: cell.cursorX, y: cell.top + 7, t: 0),
+                                                      StrokePoint(x: cell.cursorX + 8, y: cell.top + 25, t: 0.1)], color: .black, width: 2)]
+                view.commitPendingLetter(follow: false)
+            }
+            try write()
+            view.commitScribeLineForTesting()
+            XCTAssertEqual(text, "A", "\(layout)")
+            let other = try XCTUnwrap(bar.choices.first { $0 != "A" }, "\(layout): still offered once typed")
+            view.scribeWordSpaceForTesting()
+            XCTAssertFalse(bar.choices.isEmpty, "\(layout): a space keeps them")
+            bar.onSelect?(other)
+            XCTAssertEqual(text, other + " ", "\(layout)")
+            bar.onSelect?("A")
+            XCTAssertEqual(text, "A ", "\(layout): can change again")
+            try write()
+            view.commitScribeLineForTesting()
+            XCTAssertEqual(text, "A A", "\(layout): the caret stayed at the end")
+            XCTAssertFalse(bar.choices.isEmpty)
+            view.handleTouches([], timestamp: 1)
+            view.tabletSource.penChanged(.down, timestamp: 1)
+            view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.5, y: 0.4))], timestamp: 2)
+            view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.6, y: 0.4))], timestamp: 2.1)
+            XCTAssertTrue(view.tabletSource.isDrawing)
+            XCTAssertEqual(bar.choices, [], "\(layout): the next stroke clears them")
+        }
+    }
+
+    /// Explicit spaces and glyph case survive formatting.
+    func test_inHouseScribe_lettersBecomeTextAsWritten() throws {
+        _ = NSApplication.shared
+        let settings = CanvasSettings()
+        let model = CanvasModel()
+        let view = CanvasView(model: model, settings: settings)
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let window = makeOffscreenWindow(for: view)
+        defer { window.close() }
+        view.useScribeTextForTesting()
+        view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
+        view.writingRightLimit = .greatestFiniteMagnitude
+        let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
+        let classes = try ["glyph_u0041", "glyph_u0063"].map { id in try XCTUnwrap(vocabulary.classes.first { $0.id == id }) }
+        // One stroke reads as A, two as the shared c/C class.
+        view.mathGlyphClassifier = MathGlyphClassifier(testClasses: classes, temperature: 1) { _, _, globals in
+            globals[0] < 0.2 ? [10, 0] : [0, 10]
+        }
+        func stroke(_ x: CGFloat, _ top: CGFloat, _ bottom: CGFloat) -> Stroke {
+            Stroke(points: [StrokePoint(x: x, y: top, t: 0), StrokePoint(x: x + 8, y: bottom, t: 0.1)],
+                   color: RGBA(r: 0, g: 0, b: 0, a: 1), width: 2)
+        }
+        func write(_ strokes: [Stroke]) {
+            view.pendingLetter = strokes
+            view.commitPendingLetter(follow: false)
+        }
+        write([stroke(0, 0, 20)])                          // A: full height
+        write([stroke(0, 10, 20), stroke(2, 10, 20)])      // c: half height
+        view.scribeWordSpaceForTesting()
+        write([stroke(0, 0, 20), stroke(2, 0, 20)])        // C: full height
+        view.commitScribeLineForTesting()
+        XCTAssertEqual(model.textBlocks.first?.plainText, "Ac C")
+    }
+}
+
+final class ScribeWordDecodingTests: XCTestCase {
+    /// Against the text guides (cell 32 at top 0: caps 6.4, baseline 25.6) a tick on the baseline
+    /// is a comma and one at the capital line an apostrophe.
+    func test_textGuides_tickPosition_commaOrApostrophe() {
+        let context = SymbolResolver.Context(medianHeight: 0.6 * 32, baseline: 0.8 * 32, mode: .text)
+        func reading(_ y: CGFloat) -> String? {
+            let weights = SymbolResolver.memberWeights(class: "tick", bounds: CGRect(x: 0, y: y, width: 2, height: 5), context: context)
+            let likely = weights.max { $0.value < $1.value }?.key
+            return likely.map { CanvasView.textLikelihoods([$0: 1]).keys.first ?? $0 }
+        }
+        XCTAssertEqual(reading(24), ",")
+        XCTAssertEqual(reading(6), "'")
+    }
+
+    /// The logged "hello" that came out as "neV0": folding plus a word choice reads it right.
+    func test_decodeWord_loggedHello_readsTheWord() {
+        let raw: [[String: Double]] = [["n": 0.52, "h": 0.48], ["e": 1],
+                                       ["|": 0.47, "I": 0.47, "l": 0.04], ["|": 0.47, "I": 0.47, "l": 0.03],
+                                       ["0": 0.42, "O": 0.41, "°": 0.09, "U": 0.06]]
+        let options = raw.map { CanvasView.textLikelihoods($0).sorted { $0.value > $1.value }.prefix(4).map { ($0.key, $0.value) } }
+        let words: Set = ["hello", "hell"]
+        XCTAssertEqual(CanvasView.decodeWord(options, isWord: { words.contains($0.lowercased()) }).joined(), "hello")
+        // Not a word: kept as the best reading; digits don't break into a word of letters.
+        XCTAssertEqual(CanvasView.decodeWord(options, isWord: { _ in false }).joined(), "nello")
+        // A ring and a bar after digits read as digits.
+        let number = [["2": 0.9, "z": 0.1], ["0": 0.45, "O": 0.45], ["|": 0.5, "1": 0.5]]
+            .map { CanvasView.textLikelihoods($0).sorted { $0.value > $1.value }.prefix(4).map { ($0.key, $0.value) } }
+        XCTAssertEqual(CanvasView.decodeWord(number, isWord: { _ in false }).joined(), "201")
     }
 }

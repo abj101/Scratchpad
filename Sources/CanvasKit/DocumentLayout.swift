@@ -1,6 +1,22 @@
 import AppKit
 
 /// Geometry shared by the flowing document body and its scroll view.
+/// Room the floating chrome keeps clear of the writing area, in canvas points. `top` and `left` are
+/// where the text may start; `right` and `bottom` are how far in from those edges it must stop.
+public struct ChromeInsets: Equatable {
+    public var top: CGFloat
+    public var left: CGFloat
+    public var bottom: CGFloat
+    public var right: CGFloat
+
+    public init(top: CGFloat = 0, left: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0) {
+        self.top = top
+        self.left = left
+        self.bottom = bottom
+        self.right = right
+    }
+}
+
 public enum DocumentLayout {
     public static let sideMargin: CGFloat = 28
     /// The text starts right below the window's top band while the formatting bar is closed.

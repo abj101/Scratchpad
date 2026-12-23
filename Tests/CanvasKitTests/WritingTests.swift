@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import CanvasKit
 
@@ -77,20 +78,14 @@ final class WritingLayoutTests: XCTestCase {
     /// caret rests with its bottom at 162 — one line above the panel's top edge.
     private let scribeFree = CGRect(x: 0, y: 72, width: 100, height: 100)
 
-    func test_scribeFollow_caretNearPanel_movesOneLine() {
+    func test_scribeFollow_scrollsInWholeLines() {
         // Crossed the resting line by anything up to a whole line: one step, so a new line is
         // one steady glide rather than a per-character nudge.
-        for y in [153.0, 160.0, 162.0] {
+        for (y, expected) in [(153.0, 10.0), (160, 10), (162, 10), (165, 20)] {
             let d = WritingLayout.scribeFollowDelta(caret: CGRect(x: 10, y: y, width: 0, height: 10),
                                                     free: scribeFree, lineHeight: 10, xInset: 0)
-            XCTAssertEqual(d.dy, 10, accuracy: acc, "caret at \(y)")
+            XCTAssertEqual(d.dy, expected, accuracy: acc, "caret at \(y)")
         }
-    }
-
-    func test_scribeFollow_caretBeyondRestingLine_movesWholeLines() {
-        let d = WritingLayout.scribeFollowDelta(caret: CGRect(x: 10, y: 165, width: 0, height: 10),
-                                                free: scribeFree, lineHeight: 10, xInset: 0)
-        XCTAssertEqual(d.dy, 20, accuracy: acc)
     }
 
     // MARK: strokeSink
@@ -120,12 +115,8 @@ final class WritingLayoutTests: XCTestCase {
 
 }
 
-import AppKit
-import XCTest
-@testable import CanvasKit
-
 @MainActor final class WritingPanelTests: XCTestCase {
-    func test_writingPanel_reopeningInsideCanvas_restoresOpacity() throws {
+    func test_writingPanel_reopeningInsideCanvas_restoresOpacity() async throws {
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
         let note = makeOffscreenWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 700)))
         note.setFrame(NSRect(x: screen.minX + 20, y: screen.minY + 20, width: 700, height: 700), display: false)
@@ -134,22 +125,21 @@ import XCTest
         defer { panel.hide(); note.close() }
         let size = NSSize(width: 544, height: 200)
         panel.show(beside: note, size: size, placement: .attached)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         panel.hide()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        try await waitUntil { panel.noteWindow == nil }
         XCTAssertEqual(panel.alphaValue, 0)
         panel.show(beside: note, size: size, placement: .attached)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
-        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(panel.noteWindow === note)
         XCTAssertEqual(panel.alphaValue, 1, "Reattaching must restore opacity even if AppKit already ordered the child in")
 
         // A resize can briefly hide and re-show the area before its fade finishes.
         panel.hide()
         panel.show(beside: note, size: size, placement: .attached)
         note.setFrameOrigin(NSPoint(x: note.frame.minX + 20, y: note.frame.minY))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         let anchor = WritingPanelWindow.defaultTopLeft(size: size, placement: .attached,
                                                        in: screen, noteFrame: note.frame)
+        try await waitUntil { abs(panel.frame.minX - anchor.x) <= 1 }
         XCTAssertEqual(panel.frame.minX, anchor.x, accuracy: 1)
         XCTAssertEqual(panel.alphaValue, 1)
     }
@@ -238,12 +228,15 @@ import XCTest
         XCTAssertFalse(panel.isMovable)
         XCTAssertFalse(panel.isMovableByWindowBackground)
         XCTAssertFalse(panel.isKeyWindow)
-        XCTAssertTrue(panel.parent === note)
+        XCTAssertTrue(panel.noteWindow === note)
         let initial = panel.frame
 
         note.setFrame(NSRect(x: note.frame.minX + 30, y: note.frame.minY + 20,
                              width: note.frame.width + 40, height: note.frame.height), display: false)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        // Move and resize notifications can take a while to arrive on a busy machine.
+        for _ in 0..<100 where abs(panel.frame.minX - initial.minX - 50) > 1 || abs(panel.frame.minY - initial.minY - 20) > 1 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
         let anchor = WritingPanelWindow.defaultTopLeft(size: size, placement: .attached,
                                                        in: screen, noteFrame: note.frame)
         XCTAssertNotEqual(panel.frame, initial)
@@ -252,9 +245,6 @@ import XCTest
         XCTAssertFalse(panel.isKeyWindow)
     }
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class LetterCellTests: XCTestCase {
     private let acc: CGFloat = 1e-9

@@ -69,6 +69,11 @@ final class NoteSession {
     /// The recognized handwriting so far.
     var handwriting: HandwritingCache? { MainActor.assumeIsolated { indexer.cache } }
 
+    /// Ink whose text isn't known yet: just written, or being read again after a recognizer update.
+    var isReadingHandwriting: Bool {
+        MainActor.assumeIsolated { indexer.recognizer != nil && indexer.cache == nil } && !model.strokes.isEmpty
+    }
+
     /// Named from its first line until the user renames it.
     var hasAutomaticTitle: Bool { autosaver.namedByUser != true }
 
@@ -76,6 +81,7 @@ final class NoteSession {
 
     /// Commit any text draft into the model, then write pending changes.
     func flush() {
+        scrollView?.canvasView.commitOpenScribeLine()
         scrollView?.canvasView.finishEditing(restoreFocus: false)
         autosaver.flush()
     }
@@ -318,12 +324,15 @@ final class AppState: ObservableObject {
     /// Apple Notes-style: an automatically named note takes its first line of
     /// text as its name ("Untitled" when it has none), uniqued within its folder.
     private func updateAutomaticTitle() {
-        guard let session, session.hasAutomaticTitle else { return }
+        // Without its handwriting the note would look empty and lose its name; `onHandwriting` comes back here.
+        guard let session, session.hasAutomaticTitle, !session.isReadingHandwriting else { return }
         session.scrollView?.canvasView.syncDocumentBody()
         let firstLine = NoteTitle.derive(from: session.model.textBlocks, handwriting: session.handwriting)
         if session.autosaver.semanticDigest != nil {
-            // Keeps its semantic name until the user leaves it with changed text.
-            if firstLine != nil, namer?.isAvailable == true { return }
+            // Keeps its semantic name while the text still supports it.
+            let text = NoteTitle.namingText(from: session.model.textBlocks, handwriting: session.handwriting)
+            if let name = session.autosaver.automaticName, NoteTitle.isNameable(text),
+               NoteTitle.isSupported(name, by: text) { return }
             session.autosaver.semanticDigest = nil
             session.autosaver.markDirty()
         }
@@ -373,7 +382,7 @@ final class AppState: ObservableObject {
         // Revert to the first line (or "Untitled") before semantic naming, so an
         // emptied note does not keep its last automatic name.
         updateAutomaticTitle()
-        guard let session, renameAutomatically, let namer, namer.isAvailable else { return }
+        guard let session, !session.isReadingHandwriting, renameAutomatically, let namer, namer.isAvailable else { return }
         session.scrollView?.canvasView.syncDocumentBody()
         let text = NoteTitle.namingText(from: session.model.textBlocks, handwriting: session.handwriting)
         guard NoteTitle.needsSemanticTitle(namedByUser: session.autosaver.namedByUser, text: text,
@@ -437,6 +446,7 @@ final class AppState: ObservableObject {
     /// changed meanwhile or the user renamed the note.
     private func applyName(_ title: String, digest: String, url: URL, sessionID: UUID?, byUser: Bool) {
         if let session, session.id == sessionID || Self.samePath(session.url, url) {
+            session.scrollView?.canvasView.syncDocumentBody() // typing since the request counts as changed text
             let current = NoteTitle.digest(NoteTitle.namingText(from: session.model.textBlocks, handwriting: session.handwriting))
             guard byUser || (session.hasAutomaticTitle && current == digest) else { return }
             if session.hasAutomaticTitle {

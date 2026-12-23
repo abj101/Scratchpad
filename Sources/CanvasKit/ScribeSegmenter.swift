@@ -73,6 +73,8 @@ public enum ScribeSegmenter {
     /// Largest cost reduction for a boundary at a long pause.
     static let maxPauseBonus = 8.0
 
+    private static let possessives: Set<String> = ["my", "your", "his", "her", "our", "their"]
+
     private enum Kind { case function, known, unknown }
 
     private static func normalized(_ piece: ArraySlice<Character>) -> String {
@@ -149,7 +151,7 @@ public enum ScribeSegmenter {
                                       limit: Int) -> [(text: String, cost: Double)] {
         let n = chars.count
         let whole = String(chars)
-        if n == 1 || n > 80 { return [(whole, 0)] }
+        if n == 1 || n > 200 { return [(whole, 0)] }
         let key = normalized(chars[...])
         if functionWords.contains(key) || lexicon.knows(whole) { return [(whole, 0)] }
 
@@ -191,6 +193,12 @@ public enum ScribeSegmenter {
                     if j > 0 {
                         let previous = chars[b.prev..<j]
                         let previousKind = kind(of: previous, lexicon: lexicon)
+                        // A possessive followed by a known word is stronger evidence
+                        // than a pause inside it ("my name" vs "myna me").
+                        if pieceKind == .known, previousKind == .function,
+                           possessives.contains(normalized(previous)) {
+                            total -= maxPauseBonus + 0.5
+                        }
                         let shortKnown = pieceKind != .unknown && i - j <= shortWordLength
                         let shortPreviousKnown = previousKind != .unknown && j - b.prev <= shortWordLength
                         if !chars[j].isUppercase,

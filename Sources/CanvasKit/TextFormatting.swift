@@ -30,7 +30,7 @@ public enum TextFormatting {
     /// Heading sizes as multiples of the body size (26 / 20 / 17 pt at the 15 pt default).
     static let headingScales: [CGFloat] = [26.0 / 15, 20.0 / 15, 17.0 / 15]
     static func headingSizes(base: CGFloat) -> [CGFloat] { headingScales.map { ($0 * base).rounded() } }
-    static let inkColor = NSColor(white: 0.1, alpha: 1)
+    public static let inkColor = NSColor(white: 0.1, alpha: 1)
 
     /// Font for a paragraph style: body = system `bodySize`; headings are bold
     /// system fonts at 26 / 20 / 17 pt for levels 1 / 2 / 3 (clamped to 1...3).
@@ -55,10 +55,10 @@ public enum TextFormatting {
         defaultAttributes(fontSize: bodySize)
     }
 
-    public static func defaultAttributes(fontSize: CGFloat) -> [NSAttributedString.Key: Any] {
+    public static func defaultAttributes(fontSize: CGFloat, color: NSColor = inkColor) -> [NSAttributedString.Key: Any] {
         [
             .font: NSFont.systemFont(ofSize: fontSize),
-            .foregroundColor: inkColor,
+            .foregroundColor: color,
             .paragraphStyle: NSParagraphStyle.default.mutableCopy() as! NSMutableParagraphStyle,
         ]
     }

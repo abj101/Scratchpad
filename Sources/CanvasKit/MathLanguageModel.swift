@@ -59,7 +59,10 @@ public struct MathLanguageModel {
     }
 
     /// Stable numeric ID used by the decoder's hot path; zero is the history sentinel.
-    func symbolID(for word: String) -> UInt8 { symbolIDs[word] ?? unknownID }
+    /// Capitals share their lowercase letter's statistics: the bundled corpus has no capitals,
+    /// so case is left to the classifier and line geometry.
+    // ponytail: case-folded LM; retrain lm.py with capitals in VOCAB if case needs sequence context.
+    func symbolID(for word: String) -> UInt8 { symbolIDs[word] ?? symbolIDs[word.lowercased()] ?? unknownID }
 
     /// Packs the last three context symbols into 7-bit slots, left padded with zeroes.
     func historyCode(for context: [String]) -> UInt32 {

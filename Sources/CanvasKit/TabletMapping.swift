@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// Maps normalized trackpad positions onto the visible canvas.
 ///
@@ -9,6 +9,12 @@ public struct TabletMapping: Equatable {
     public static let defaultAspect: CGFloat = 1.6
     /// Default inset in *screen* points; divide by magnification for world units.
     public static let defaultScreenInset: CGFloat = 40
+    /// The trackpad aspect last reported by a touch, so a summoned panel starts at its
+    /// final size instead of resizing when the first touch reports the real aspect.
+    static var lastAspect: CGFloat {
+        get { CGFloat(UserDefaults.standard.double(forKey: "TabletMapping.lastAspect")) }
+        set { UserDefaults.standard.set(Double(newValue), forKey: "TabletMapping.lastAspect") }
+    }
 
     /// Visible world rect of the canvas viewport.
     public var visibleWorldRect: CGRect

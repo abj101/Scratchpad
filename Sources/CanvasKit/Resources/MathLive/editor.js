@@ -125,6 +125,19 @@
     const box = mf.getBoundingClientRect(), math = inner.getBoundingClientRect();
     contentInset = {left: Math.max(0, math.left - box.left), top: Math.max(0, math.top - box.top)};
   }
+  // The gray box behind the field grows smoothly with the math (a max-content box can't
+  // transition), except when an equation opens: then it starts at its full size.
+  const fieldBg = document.createElement('div');
+  fieldBg.id = 'field-bg';
+  document.getElementById('field-container').prepend(fieldBg);
+  let instantBgUntil = 0;
+  function placeFieldBackground() {
+    const r = mf.getBoundingClientRect();
+    const instant = performance.now() < instantBgUntil || fieldBg.offsetWidth === 0;
+    if (instant) fieldBg.style.transition = 'none';
+    Object.assign(fieldBg.style, {left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`});
+    if (instant) { fieldBg.offsetWidth; fieldBg.style.transition = ''; }
+  }
   function applyFit() {
     if (!fitting || !mf.isConnected) return;
     mf.style.transform='none';
@@ -142,6 +155,7 @@
     const scale=available === Infinity ? 1 : Math.min(1,available/natural);
     if (scale<1) { mf.style.transformOrigin='left top'; mf.style.transform=`scale(${scale})`; document.body.style.height=`${mf.offsetHeight*scale}px`; }
     else document.body.style.height='';
+    placeFieldBackground();
     const size = `${natural}:${mf.offsetHeight}:${scale}`;
     if (size !== lastSize) { lastSize=size; send('size', {width:natural, height:mf.offsetHeight, scale, ...contentInset}); }
   }
@@ -423,7 +437,19 @@
     const punctuation = (e.removedParenthesisIDs || []).map(id => history.has(id) ? [id, history.get(id)] : null).filter(Boolean);
     const triggers = (e.replaces || []).map(id => history.has(id) ? [id, history.get(id)] : null).filter(Boolean);
     if (!operandRanges.length) {
-      if ((e.operandIDs || []).length) return;
+      if ((e.operandIDs || []).length) {
+        // Arrows and clicks clear the history, so the operand's symbols can't be located. The
+        // numerator is still what sits just before the caret: MathLive's implicit argument takes it.
+        // A group the host strips (closed by an arrow past the auto closer) loses its outer
+        // parentheses, as a handwritten pair does; anything else is MathLive's implicit argument.
+        const p = mf.position, open = (e.removedParenthesisIDs || []).length ? openingParenthesis(p) : null;
+        if (open != null) {
+          const inner = mf.getValue([open, p - 1], 'latex');
+          mf.selection = {ranges:[[open - 1, p]]};
+          mf.insert(fractionSource(inner), {format:'latex', selectionMode:'placeholder', focus:true});
+        } else mf.insert('\\frac{#@}{#?}', {format:'latex', selectionMode:'placeholder', focus:true});
+        scriptStack=[]; return;
+      }
       const selected=selection();
       const numerator=selected[0]===selected[1] ? '' : mf.getValue(selected,'latex');
       mf.insert(fractionSource(numerator), {format:'latex', selectionMode:'placeholder', focus:true});
@@ -444,6 +470,17 @@
     const delta = mf.lastOffset - beforeOffset;
     shiftAfter(range[1], delta);
     scriptStack=[];
+  }
+  // When a `)` sits just before `end`, the offset just after its matching `(`; otherwise null.
+  function openingParenthesis(end) {
+    if (atomBefore(end) !== ')') return null;
+    let depth = 0;
+    for (let i = end; i > 0; i--) {
+      const atom = atomBefore(i);
+      if (atom === ')') depth++;
+      else if (atom === '(' && --depth === 0) return i;
+    }
+    return null;
   }
   function atomBefore(index) {
     if (index <= 0) return null;
@@ -568,7 +605,7 @@
     ready: () => loaded,
     readyPromise,
     setLatex(latex, fontSize) {
-      applying = true; autoClosed = 0;
+      applying = true; autoClosed = 0; instantBgUntil = performance.now() + 150;
       mf.setValue(latex || '', {selectionMode:'after', silenceNotifications:true});
       mf.style.fontSize = `${fontSize || 24}px`;
       history.clear(); rootIndexes.clear(); scriptStack=[]; mf.resetUndo(); mf.focus(); mf.executeCommand('scrollIntoView'); applyFit(); applying = false; updateSlotCaret();

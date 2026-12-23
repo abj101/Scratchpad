@@ -1,5 +1,6 @@
-import CoreML
+import AppKit
 import CoreGraphics
+import CoreML
 import Darwin
 import Foundation
 import XCTest
@@ -97,7 +98,9 @@ final class MathGlyphClassifierTests: XCTestCase {
         do {
             let classes = try XCTUnwrap(MathVocabulary.bundled?.classes)
             let byID = Dictionary(uniqueKeysWithValues: classes.enumerated().map { ($0.element.id, $0.offset) })
-            var logits = [Double](repeating: 0, count: classes.count)
+            // Everything else scores below `) + /`, so ties among zero logits don't pick the top five.
+            var logits = [Double](repeating: -1, count: classes.count)
+            for id in ["glyph_u0029", "glyph_u002B", "glyph_u002F"] { logits[try XCTUnwrap(byID[id])] = 0 }
             logits[try XCTUnwrap(byID["glyph_u0021"])] = 4
             logits[try XCTUnwrap(byID["glyph_u0028"])] = 2
             logits[try XCTUnwrap(byID["bar"])] = 1
@@ -134,7 +137,7 @@ final class MathGlyphClassifierTests: XCTestCase {
                 strokes: [stroke([(0, 0), (8, 8)])], bounds: bounds, context: context
             )
             let expected = SymbolResolver.memberWeights(class: "ring", bounds: bounds, context: context)
-            XCTAssertEqual(Set(likelihoods.keys), Set(["0", "o", "°"]))
+            XCTAssertEqual(Set(likelihoods.keys), Set(["0", "o", "°", "O"]))
             for (label, weight) in expected {
                 XCTAssertEqual(try XCTUnwrap(likelihoods[label]), weight, accuracy: 1e-12)
             }
@@ -240,9 +243,6 @@ final class MathGlyphClassifierTests: XCTestCase {
     }
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class GlyphRecognizerTests: XCTestCase {
     /// Deterministic generator (SplitMix64) so jitter is reproducible.
     private struct Seeded: RandomNumberGenerator {
@@ -293,7 +293,7 @@ final class GlyphRecognizerTests: XCTestCase {
 
     private func trainedRecognizer(_ rng: inout Seeded) -> GlyphRecognizer {
         var templates: [String: [GlyphSample]] = [:]
-        for label in Self.shapes.keys { templates[label] = (0..<3).map { _ in variant(label, &rng) } }
+        for label in Self.shapes.keys.sorted() { templates[label] = (0..<3).map { _ in variant(label, &rng) } }
         return GlyphRecognizer(templates: templates)
     }
 
@@ -380,9 +380,6 @@ final class GlyphRecognizerTests: XCTestCase {
 }
 
 #if DEBUG
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 final class MathRevisionTests: XCTestCase {
     private let decoderConfiguration = MathGlyphClassifier.DecoderConfiguration(
@@ -418,11 +415,10 @@ final class MathRevisionTests: XCTestCase {
         let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
         let labels = probabilities.keys.sorted()
         let classes = try labels.map { label in
-            if let singleton = vocabulary.classes.first(where: { $0.labels == [label] }) {
-                return singleton
-            }
-            if label == "·" { return MathVocabulary.GlyphClass(id: "dot", labels: ["·"]) }
-            throw XCTSkip("No deterministic test class is available for \(label).")
+            // This fixture specifies exact label probabilities. Restrict shared
+            // classes (x/X, s/S, dot) to the requested member for this decoder test.
+            let glyph = try XCTUnwrap(vocabulary.classes.first { $0.labels.contains(label) })
+            return MathVocabulary.GlyphClass(id: glyph.id, labels: [label])
         }
         let logits = labels.map { log(probabilities[$0]!) }
         return MathGlyphClassifier(testClasses: classes, temperature: 1,
@@ -549,9 +545,6 @@ final class MathRevisionTests: XCTestCase {
 #endif
 
 #if DEBUG
-import CoreGraphics
-import XCTest
-@testable import CanvasKit
 
 final class MathGlyphCommitTests: XCTestCase {
     private func setup(group: String) -> (CanvasView, CanvasModel) {

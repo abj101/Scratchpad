@@ -70,7 +70,7 @@ import XCTest
         let editor = try XCTUnwrap(view.mathEditorForTesting, "Opening an equation mounts the live field")
         XCTAssertNil(textView.editingEquationID, "The preview must hold the equation until the field holds it")
         XCTAssertEqual(editor.alphaValue, 0, accuracy: 0.01, "The stale field must not be visible yet")
-        for _ in 0..<240 where editor.alphaValue == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        try await waitUntil { editor.alphaValue != 0 }
         XCTAssertEqual(textView.editingEquationID, equation.id, "The field must take over once it holds the source")
 
         // The preview draws the math `fontSize * 0.2` inside the attachment's box (which
@@ -277,14 +277,88 @@ import XCTest
 
 }
 
-#endif
-
-#if DEBUG
-import AppKit
-import XCTest
-@testable import CanvasKit
 
 @MainActor final class EquationRecognitionIntegrationTests: XCTestCase {
+    func test_equationEditor_selectAllDelete_removesLiveMathInOneStep() async throws {
+        _ = NSApplication.shared
+        let settings = CanvasSettings()
+        settings.handwritingToText = true
+        settings.scribeMath = true
+        let model = CanvasModel()
+        model.layout = .document
+        model.undoManager.groupsByEvent = false
+        let scroll = CanvasScrollView(model: model, settings: settings, layout: .document)
+        scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let view = scroll.canvasView
+        let window = makeOffscreenWindow(for: scroll)
+        defer { window.close() }
+        view.renderEquationPreview = { _, _, _ in }
+        settings.inputMode = .write
+        view.appendScribeContentForTesting("\t")
+        view.insertMathSymbol(id: UUID(), latex: "x+1", role: .body)
+        let editor = try XCTUnwrap(view.mathEditorForTesting)
+        try await waitUntil { editor.isReady }
+        await flush(editor)
+        window.makeFirstResponder(editor.webView)
+        let body = try XCTUnwrap(view.documentBodyView)
+        XCTAssertEqual(body.textStorage.string, "\t\u{fffc}")
+        // Its measured size can arrive after the flush on a busy machine.
+        var mathFrame = CGRect.null
+        for _ in 0..<20 where editor.frame != mathFrame {
+            mathFrame = editor.frame
+            try await Task.sleep(for: .milliseconds(150))
+        }
+
+        NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)))
+        await flush(editor)
+        XCTAssertEqual(body.textView.selectedRange(), NSRange(location: 0, length: 2))
+        XCTAssertEqual(editor.frame, mathFrame, "Selecting all must keep the equation in place")
+        NSApp.sendEvent(try writingKey(51, in: window, characters: "\u{7f}"))
+        XCTAssertEqual(body.textStorage.string, "", "One Delete must remove the tab and equation together")
+        XCTAssertNil(view.mathEditorForTesting, "The deleted equation must stop drawing immediately")
+        try await Task.sleep(for: .milliseconds(100))
+        view.syncDocumentBody()
+        XCTAssertEqual(body.textStorage.string, "")
+        XCTAssertEqual(model.textBlocks.first?.plainText, "")
+        model.undoManager.undo()
+        XCTAssertEqual(body.textStorage.equationPlainText, "\tx+1")
+    }
+
+    func test_equationEditor_selectAllDeleteMultipleLines_leavesNothingBehind() async throws {
+        _ = NSApplication.shared
+        let settings = CanvasSettings()
+        settings.handwritingToText = true
+        settings.scribeMath = true
+        let model = CanvasModel()
+        model.layout = .document
+        model.undoManager.groupsByEvent = false
+        let scroll = CanvasScrollView(model: model, settings: settings, layout: .document)
+        scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let view = scroll.canvasView
+        let window = makeOffscreenWindow(for: scroll)
+        defer { window.close() }
+        view.renderEquationPreview = { _, _, _ in }
+        settings.inputMode = .write
+        view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
+        view.writingRightLimit = .greatestFiniteMagnitude
+        for latex in ["x+1", "y+2", "z+3"] {
+            view.insertMathSymbol(id: UUID(), latex: latex, role: .body)
+            let editor = try XCTUnwrap(view.mathEditorForTesting)
+            try await waitUntil { editor.isReady }
+            await flush(editor)
+            XCTAssertTrue(view.handleWritingKey(try writingKey(36, in: window, characters: "\r")))
+            try await waitUntil { view.mathEditorForTesting == nil }
+        }
+        let body = try XCTUnwrap(view.documentBodyView)
+        view.selectAllDocumentContent()
+        view.keyDown(with: try writingKey(51, in: window))
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(body.textStorage.string, "")
+        XCTAssertNil(view.mathEditorForTesting)
+    }
+
     func test_mathLine_growth_retainsPositionAndScale() async throws {
         do {
             _ = NSApplication.shared
@@ -306,15 +380,14 @@ import XCTest
             view.scribeTarget = block.id
             view.insertMathSymbol(id: UUID(), latex: "x", role: .body)
             let editor = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
-            try await Task.sleep(for: .milliseconds(250))
+            try await waitUntil { editor.isReady }
+            await flush(editor)
+            try await waitUntil { editor.alphaValue > 0 }
             let initial = editor.frame.minX
             let viewportX = scroll.contentView.bounds.minX
             for i in 0..<60 {
                 view.insertMathSymbol(id: UUID(), latex: i.isMultiple(of: 2) ? "+" : "1", role: .body)
-                await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
-                try await Task.sleep(for: .milliseconds(20))
+                await flush(editor)
                 XCTAssertEqual(editor.frame.minX, initial, accuracy: 0.5, "Source fallback sizing must not wrap/re-anchor a live equation")
                 XCTAssertEqual(scroll.contentView.bounds.minX, viewportX, accuracy: 0.5,
                                "Viewport follow must not pan the whole line horizontally while math grows")
@@ -337,8 +410,8 @@ import XCTest
             settings.inputMode = .write
             view.insertMathSymbol(id: UUID(), latex: "x", role: .body)
             let editor = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            try await waitUntil { editor.isReady }
+            await flush(editor)
             _ = try await editor.webView.evaluateJavaScript("""
                 window.__scaled = [];
                 new MutationObserver(() => { const t = document.getElementById('mf').style.transform;
@@ -347,8 +420,7 @@ import XCTest
                 """)
             for i in 0..<12 {
                 view.insertMathSymbol(id: UUID(), latex: i.isMultiple(of: 2) ? "+" : "1", role: .body)
-                await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
-                try await Task.sleep(for: .milliseconds(20))
+                await flush(editor)
             }
             let scaled = try await editor.webView.evaluateJavaScript("window.__scaled.join(' | ')") as? String
             XCTAssertEqual(scaled, "", "A short equation with room to grow must not shrink as characters are added")
@@ -366,7 +438,6 @@ import XCTest
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
             let window = makeOffscreenWindow(for: scroll)
-            window.makeKey()
             defer { window.close() }
             view.renderEquationPreview = { _, _, _ in }
             settings.handwritingToText = true
@@ -375,16 +446,16 @@ import XCTest
             let numerator = UUID()
             view.insertMathSymbol(id: numerator, latex: "a", role: .body)
             let editor = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            try await waitUntil { editor.isReady }
+            await flush(editor)
             view.insertMathFraction(operandIDs: [numerator])
             view.insertMathSymbol(id: UUID(), latex: "b", role: .body)
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            await flush(editor)
             // Trackpad input keeps keyboard focus on the canvas, so arrows arrive through navigate().
             window.makeFirstResponder(view)
             _ = try await editor.webView.evaluateJavaScript("document.getElementById('mf').blur(); 0")
             editor.navigate("right")
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            await flush(editor)
             try await Task.sleep(for: .milliseconds(150))
             let probe = try await editor.webView.evaluateJavaScript("""
                 (() => { const mf = document.getElementById('mf');
@@ -428,22 +499,22 @@ import XCTest
             let block = try XCTUnwrap(model.textBlocks.first)
             view.insertMathSymbol(id: UUID(), latex: "x", role: .body)
             let editor = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            try await waitUntil { editor.isReady }
+            await flush(editor)
             XCTAssertEqual(editor.fontSize, 24)
             settings.defaultFontSize = 30
             view.insertMathSymbol(id: UUID(), latex: "+1", role: .body)
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            await flush(editor)
             let stored = try XCTUnwrap(model.textBlock(id: block.id)).attributedString
             XCTAssertEqual((stored.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize, 24)
             let equation = try XCTUnwrap(stored.attribute(.attachment, at: 7, effectiveRange: nil) as? EquationAttachment)
             XCTAssertEqual(equation.fontSize, 24, "Changing the default must not resize an active equation")
             view.finishMathEquation(insertNewline: true)
-            for _ in 0..<80 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting == nil }
             view.insertMathSymbol(id: UUID(), latex: "y", role: .body)
             let next = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !next.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in next.flush { continuation.resume() } }
+            try await waitUntil { next.isReady }
+            await flush(next)
             XCTAssertEqual(next.fontSize, 30, "New equations should use the new default")
         }
     }
@@ -465,19 +536,18 @@ import XCTest
             scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
             let view = scroll.canvasView
             let window = makeOffscreenWindow(for: scroll)
-            window.makeKey()
             defer { window.close() }
             view.renderEquationPreview = { _, _, _ in }
             settings.inputMode = .write
             view.appendScribeContentForTesting("Before ")
             view.insertMathSymbol(id: UUID(), latex: "x+1+y", role: .body)
             let editor = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            try await waitUntil { editor.isReady }
+            await flush(editor)
             window.makeFirstResponder(editor.webView)
 
             settings.toggleWritingMode()
-            for _ in 0..<240 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting == nil }
             let body = try XCTUnwrap(view.documentBodyView)
             XCTAssertEqual(body.textStorage.string, "Before \u{fffc}", "Leaving writing mode keeps the expression")
 
@@ -486,7 +556,7 @@ import XCTest
             window.makeFirstResponder(body.textView)
             body.textView.setSelectedRange(NSRange(location: body.textStorage.length, length: 0))
             body.textView.deleteBackward(nil)
-            for _ in 0..<240 where model.textBlocks.first?.plainText != "Before x+1+" { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { model.textBlocks.first?.plainText == "Before x+1+" }
             XCTAssertEqual(model.textBlocks.first?.plainText, "Before x+1+",
                            "Backspace against the expression drops one symbol")
             XCTAssertEqual(body.textStorage.string, "Before \u{fffc}", "The expression stays in the note")
@@ -496,7 +566,7 @@ import XCTest
             view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: 2, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
                 charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
-            for _ in 0..<240 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting == nil }
             window.makeFirstResponder(body.textView)
             body.textView.setSelectedRange(NSRange(location: body.textStorage.length, length: 0))
             body.textView.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -504,8 +574,8 @@ import XCTest
                 characters: String(utf16CodeUnits: [0xF702], count: 1),
                 charactersIgnoringModifiers: String(utf16CodeUnits: [0xF702], count: 1), isARepeat: false, keyCode: 123)))
             let arrowed = try XCTUnwrap(view.mathEditorForTesting, "A left arrow at the expression enters it")
-            for _ in 0..<240 where !arrowed.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in arrowed.flush { continuation.resume() } }
+            try await waitUntil { arrowed.isReady }
+            await flush(arrowed)
             try await Task.sleep(for: .milliseconds(50))
             let caret = try await arrowed.webView.evaluateJavaScript("""
                 (function(){ const mf = document.getElementById('mf');
@@ -531,14 +601,13 @@ import XCTest
                 scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
                 let view = scroll.canvasView
                 let window = makeOffscreenWindow(for: scroll)
-                window.makeKey()
                 defer { window.close() }
                 view.renderEquationPreview = { _, _, _ in }
                 settings.inputMode = .write
                 view.insertMathSymbol(id: UUID(), latex: "x+1", role: .body)
                 let editor = try XCTUnwrap(view.mathEditorForTesting)
-                for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-                await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+                try await waitUntil { editor.isReady }
+                await flush(editor)
                 window.makeFirstResponder(editor.webView)
                 // ⌘A while the equation field has focus selects the whole note, text and ink.
                 view.selectAllDocumentContent()
@@ -548,7 +617,7 @@ import XCTest
                 }
 
                 settings.toggleWritingMode()
-                for _ in 0..<240 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+                try await waitUntil { view.mathEditorForTesting == nil }
                 if let body = view.documentBodyView {
                     XCTAssertEqual(body.textView.selectedRange().length, 0,
                                    "\(layout): leaving writing mode must drop the equation's note-wide selection")
@@ -587,15 +656,15 @@ import XCTest
             let coldStart = Date()
             view.insertMathSymbol(id: UUID(), latex: "x", role: .body)
             let first = try XCTUnwrap(view.mathEditorForTesting, "Handwriting must mount the equation editor")
-            for _ in 0..<240 where !first.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { first.isReady }
             let coldOpen = Date().timeIntervalSince(coldStart)
             XCTAssertTrue(first.isReady, "Bundled MathLive should load offline")
-            await withCheckedContinuation { continuation in first.flush { continuation.resume() } }
+            await flush(first)
             // A marker in the live document proves later equations run in this same page.
             _ = try await first.webView.evaluateJavaScript("window.__livePage = 'first'; 0")
 
             XCTAssertTrue(view.handleWritingKey(try writingKey(36, in: window, characters: "\r")))
-            for _ in 0..<240 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting == nil }
             XCTAssertNil(view.mathEditorForTesting, "Return must close the equation")
 
             let warmStart = Date()
@@ -604,12 +673,12 @@ import XCTest
             // The field is live on the same turn the equation opens: a page that had to load
             // could not report ready until an await had passed.
             XCTAssertTrue(second.isReady, "A reused page is live the moment the equation opens")
-            for _ in 0..<240 where !second.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { second.isReady }
             let warmOpen = Date().timeIntervalSince(warmStart)
             XCTAssertTrue(second === first, "Every equation must retarget the page the canvas already has")
             XCTAssertLessThan(warmOpen, 0.05,
                               "Entering the second equation must not wait on a page load (\(warmOpen)s vs \(coldOpen)s for the first)")
-            await withCheckedContinuation { continuation in second.flush { continuation.resume() } }
+            await flush(second)
             XCTAssertEqual(second.latex, "y")
             XCTAssertEqual(model.textBlocks.first?.plainText, "x\ny")
             let token = try await second.webView.evaluateJavaScript("window.__livePage") as? String
@@ -636,13 +705,13 @@ import XCTest
             func closeEquation(_ label: String) async throws {
                 XCTAssertTrue(view.handleWritingKey(try writingKey(36, in: window, characters: "\r")),
                               "\(label): Return must close the equation")
-                for _ in 0..<240 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+                try await waitUntil { view.mathEditorForTesting == nil }
                 XCTAssertNil(view.mathEditorForTesting, "\(label): Return must close the equation")
             }
 
             view.insertMathSymbol(id: UUID(), latex: "x", role: .body)
             let first = try XCTUnwrap(view.mathEditorForTesting, "Handwriting must mount the equation editor")
-            for _ in 0..<240 where !first.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { first.isReady }
             XCTAssertTrue(first.isReady, "Bundled MathLive should load offline")
             try await closeEquation("first")
 
@@ -650,12 +719,12 @@ import XCTest
             view.insertMathSymbol(id: UUID(), latex: "y", role: .body)
             let warm = try XCTUnwrap(view.mathEditorForTesting, "The next symbol must mount the editor")
             XCTAssertTrue(warm === first, "Editing inside the idle window must keep the loaded page")
-            for _ in 0..<240 where !warm.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { warm.isReady }
             view.mathEditorIdleReleaseDelayForTesting = 0.15
             try await closeEquation("warm")
 
             // Left alone past the idle window the page is gone, web content process included.
-            try await Task.sleep(for: .milliseconds(400))
+            try await waitUntil { view.reusableMathEditorForTesting == nil }
             XCTAssertNil(view.reusableMathEditorForTesting, "An idle note must release the shared MathLive page")
             XCTAssertNil(first.superview)
 
@@ -663,9 +732,9 @@ import XCTest
             view.insertMathSymbol(id: UUID(), latex: "z", role: .body)
             let fresh = try XCTUnwrap(view.mathEditorForTesting, "A new expression must mount a new editor")
             XCTAssertFalse(fresh === first, "The released page must not be reused")
-            for _ in 0..<240 where !fresh.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { fresh.isReady }
             XCTAssertTrue(fresh.isReady, "The fresh page must load offline too")
-            await withCheckedContinuation { continuation in fresh.flush { continuation.resume() } }
+            await flush(fresh)
             XCTAssertEqual(fresh.latex, "z")
         }
     }
@@ -689,17 +758,16 @@ import XCTest
         scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         let view = scroll.canvasView
         let window = makeOffscreenWindow(for: scroll)
-        window.makeKey()
         defer { window.close() }
         view.renderEquationPreview = { _, _, _ in }
         settings.inputMode = .write
         view.appendScribeContentForTesting("Before ")
         view.insertMathSymbol(id: UUID(), latex: "x+1+y", role: .body)
         let editor = try XCTUnwrap(view.mathEditorForTesting)
-        for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-        await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+        try await waitUntil { editor.isReady }
+        await flush(editor)
         settings.toggleWritingMode()
-        for _ in 0..<240 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+        try await waitUntil { view.mathEditorForTesting == nil }
         let body = try XCTUnwrap(view.documentBodyView)
         let rect = try XCTUnwrap(body.rectForAttachment(at: 7))
         let middle = body.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
@@ -707,8 +775,8 @@ import XCTest
             timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         body.textView.mouseDown(with: click)
         let opened = try XCTUnwrap(view.mathEditorForTesting, "A click on the expression opens it")
-        for _ in 0..<240 where !opened.isReady { try await Task.sleep(for: .milliseconds(25)) }
-        await withCheckedContinuation { continuation in opened.flush { continuation.resume() } }
+        try await waitUntil { opened.isReady }
+        await flush(opened)
         try await Task.sleep(for: .milliseconds(80))
         let caret = try await opened.webView.evaluateJavaScript("""
             (function(){ const mf = document.getElementById('mf');
@@ -751,28 +819,28 @@ import XCTest
             XCTAssertEqual(settings.effectiveInputMode, .scribe)
             view.renderEquationPreview = { _, _, _ in }
             view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
-            view.tabletSource.buttonZones = WritingLayout.scribeZones
+            view.tabletSource.buttonZones = WritingLayout.scribeZones()
             let numerator = UUID()
             view.insertMathSymbol(id: numerator, latex: "ab", role: .body)
             let editor = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { editor.isReady }
             XCTAssertTrue(editor.isReady)
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            await flush(editor)
             view.insertMathFraction(operandIDs: [numerator])
             view.insertMathSymbol(id: UUID(), latex: "cd", role: .body)
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
-            view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.97, y: 0.5))], timestamp: 1)
+            await flush(editor)
+            view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.03, y: 0.2))], timestamp: 1)
             view.handleTouches([], timestamp: 1.1)
             // Zone taps are dispatched after the touch state update.
             try await Task.sleep(for: .milliseconds(25))
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            await flush(editor)
             view.insertMathSymbol(id: UUID(), latex: "+x", role: .body)
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            await flush(editor)
             XCTAssertEqual(editor.latex, #"\frac{ab}{cd}+x"#, "Corner advance must leave the denominator")
             XCTAssertTrue(view.isCursorLocked)
 
             XCTAssertTrue(view.handleWritingKey(try writingKey(36, in: window, characters: "\r")))
-            for _ in 0..<80 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting == nil }
             XCTAssertNil(view.mathEditorForTesting)
             XCTAssertEqual(model.textBlocks.first?.plainText, #"\frac{ab}{cd}+x"# + "\n")
             XCTAssertTrue(view.handleWritingKey(try writingKey(36, in: window, characters: "\r")))
@@ -805,13 +873,13 @@ import XCTest
             view.renderEquationPreview = { _, _, _ in }
             view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
             func settle(_ editor: MathLiveEditorView) async throws {
-                for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-                await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+                try await waitUntil { editor.isReady }
+                await flush(editor)
             }
             view.insertMathSymbol(id: UUID(), latex: "x", role: .body)
             try await settle(try XCTUnwrap(view.mathEditorForTesting))
             XCTAssertTrue(view.handleWritingKey(try writingKey(36, in: window, characters: "\r")))
-            for _ in 0..<80 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting == nil }
             view.insertMathSymbol(id: UUID(), latex: "y", role: .body)
             let second = try XCTUnwrap(view.mathEditorForTesting)
             try await settle(second)
@@ -823,7 +891,7 @@ import XCTest
                 "window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Backspace', bubbles: true, cancelable: true})); 0")
             // The canvas reuses one MathLive page, so the reopened equation is the same
             // instance retargeted at `x`; wait for the field to carry that source again.
-            for _ in 0..<80 where view.mathEditorForTesting?.latex != "x" { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting?.latex == "x" }
             if layout == .document { view.syncDocumentBody() }
             XCTAssertEqual(model.textBlocks.first?.plainText, "x", "\(layout): Backspace on an empty line joins the previous line")
             let reopened = try XCTUnwrap(view.mathEditorForTesting, "\(layout): previous equation reopens for editing")
@@ -854,25 +922,112 @@ import XCTest
             settings.scribeMath = true
             view.insertMathSymbol(id: UUID(), latex: "x", role: .body)
             let editor = try XCTUnwrap(view.mathEditorForTesting)
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            try await waitUntil { editor.isReady }
+            await flush(editor)
             settings.scribeMath = false
-            for _ in 0..<80 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { view.mathEditorForTesting == nil }
             view.appendScribeContentForTesting(" hello world")
             settings.scribeMath = true
             try await Task.sleep(for: .milliseconds(100))
             if let reopened = view.mathEditorForTesting {
-                for _ in 0..<240 where !reopened.isReady { try await Task.sleep(for: .milliseconds(25)) }
+                try await waitUntil { reopened.isReady }
                 // With focus in the web field, Backspace is handled there.
                 _ = try await reopened.webView.evaluateJavaScript(
                     "window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Backspace', bubbles: true, cancelable: true})); 0")
-                for _ in 0..<40 { try await Task.sleep(for: .milliseconds(25)) }
+                try await waitUntil {
+                    if layout == .document { view.syncDocumentBody() }
+                    return model.textBlocks.first?.plainText == "x hello"
+                }
             } else {
                 XCTAssertTrue(view.handleWritingKey(try writingKey(51, in: window)))
             }
             if layout == .document { view.syncDocumentBody() }
-            XCTAssertEqual(model.textBlocks.first?.plainText, "x hello", "\(layout): Delete in math removes the last prose word")
+            XCTAssertEqual(model.textBlocks.first?.plainText, "x hello worl", "\(layout): Delete in math removes the last prose character")
         }
+    }
+
+    func test_mathWriting_commitAtNextPenDown_panelStaysOnTheMappedCell() throws {
+        _ = NSApplication.shared
+        let settings = CanvasSettings()
+        settings.handwritingToText = true
+        settings.scribeMath = true
+        let model = CanvasModel()
+        let scroll = CanvasScrollView(model: model, settings: settings, layout: .canvas)
+        scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let view = scroll.canvasView
+        let window = makeOffscreenWindow(for: scroll)
+        defer { window.close() }
+        settings.inputMode = .write
+        XCTAssertEqual(settings.effectiveInputMode, .scribe)
+        view.renderEquationPreview = { _, _, _ in }
+        let panel = try XCTUnwrap(view.writingPanel)
+        func touch(_ x: CGFloat, _ y: CGFloat, _ t: TimeInterval) {
+            view.handleTouches([TouchSample(id: AnyHashable(Int(t)), normalized: CGPoint(x: x, y: y))], timestamp: t)
+        }
+        view.tabletSource.penChanged(.down, timestamp: 0)
+        view.handleTouches([], timestamp: 0.5)
+        // A `1`, then the next symbol's pen-down to its right before the idle commit.
+        for (k, y) in [0.75, 0.7, 0.5, 0.3, 0.25].enumerated() { touch(0.4, y, 1 + 0.01 * Double(k)) }
+        view.handleTouches([], timestamp: 1.1)
+        XCTAssertEqual(view.pendingLetter.count, 1)
+        let mapped = view.tabletSource.mapping.visibleWorldRect
+        for (k, y) in [0.75, 0.7, 0.6].enumerated() { touch(0.6, y, 2 + 0.01 * Double(k)) }
+        XCTAssertTrue(view.tabletSource.isDrawing)
+        XCTAssertEqual(view.writtenLetters.count, 1, "the pending symbol commits at the next pen-down")
+        XCTAssertEqual(view.tabletSource.mapping.visibleWorldRect, mapped, "the mapping holds through the stroke")
+        XCTAssertEqual(panel.cell?.rect, view.tabletSource.mapping.visibleWorldRect,
+                       "the panel must show the cell the trackpad maps to, or the ink slides under the finger")
+    }
+
+    func test_scribeNextTap_afterTheWordCommitted_typesTheSpaceRightAway() throws {
+        _ = NSApplication.shared
+        let settings = CanvasSettings()
+        settings.handwritingToText = true
+        settings.writingAssistance = .full
+        let model = CanvasModel()
+        let scroll = CanvasScrollView(model: model, settings: settings, layout: .canvas)
+        scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let view = scroll.canvasView
+        let window = makeOffscreenWindow(for: scroll)
+        defer { window.close() }
+        settings.inputMode = .write
+        XCTAssertEqual(settings.effectiveInputMode, .scribe)
+        view.appendScribeContentForTesting(NSAttributedString(string: "Hello"))
+        view.tabletSource.buttonZones = WritingLayout.scribeZones()
+        view.handleTouches([], timestamp: 0.5)
+        view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.02, y: 0.25))], timestamp: 1)
+        view.handleTouches([], timestamp: 1.1)
+        for _ in 0..<20 where model.textBlocks.first?.plainText != "Hello " { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(model.textBlocks.first?.plainText, "Hello ")
+    }
+
+    func test_writing_nextTapWithLetterInProgress_commitsItAndAddsTheSpace() throws {
+        _ = NSApplication.shared
+        let settings = CanvasSettings()
+        settings.handwritingToText = true
+        let model = CanvasModel()
+        let scroll = CanvasScrollView(model: model, settings: settings, layout: .canvas)
+        scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let view = scroll.canvasView
+        let window = makeOffscreenWindow(for: scroll)
+        defer { window.close() }
+        settings.inputMode = .write
+        XCTAssertEqual(settings.effectiveInputMode, .scribe)
+        XCTAssertTrue(settings.writingAutoAdvance)
+        let cell = try XCTUnwrap(view.writingCell)
+        let bar = Stroke(points: [StrokePoint(x: cell.cursorX + 4, y: cell.top + 2, t: 0),
+                                  StrokePoint(x: cell.cursorX + 4, y: cell.top + 12, t: 0.1)],
+                         color: RGBA(r: 0, g: 0, b: 0, a: 1), width: 1)
+        view.pendingLetter = [bar]
+        view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.03, y: 0.25))], timestamp: 1)
+        view.handleTouches([], timestamp: 1.1)
+        for _ in 0..<20 where model.textBlocks.first?.plainText.hasSuffix(" ") != true {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(view.pendingLetter.isEmpty)
+        let text = try XCTUnwrap(model.textBlocks.first?.plainText)
+        XCTAssertEqual(text.count, 2, "one Next tap: the letter, then the space (got \(text.debugDescription))")
+        XCTAssertTrue(text.hasSuffix(" "))
     }
 
     func test_equationRecognitionIntegration_proseReturnDelete_keepsPrivateWritingCellOnItsInputRow() throws {
@@ -894,12 +1049,10 @@ import XCTest
             let initialTop = try XCTUnwrap(view.writingCell).top
             for _ in 0..<3 { XCTAssertTrue(view.handleWritingKey(try writingKey(36, in: window, characters: "\r"))) }
             XCTAssertEqual(model.textBlocks.first?.plainText, "Hello\n\n\n")
-            view.tabletSource.buttonZones = WritingLayout.scribeZones
-            // A tap on the trackpad's left edge deletes like the Delete key.
-            view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.02, y: 0.5))], timestamp: 1)
-            view.handleTouches([], timestamp: 1.1)
+            // A delete swipe works like the Delete key.
+            view.tabletSource.onSwipe?(.twoLeft)
             for _ in 0..<20 where model.textBlocks.first?.plainText != "Hello\n\n" { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-            XCTAssertEqual(model.textBlocks.first?.plainText, "Hello\n\n", "\(layout): left-edge tap deletes")
+            XCTAssertEqual(model.textBlocks.first?.plainText, "Hello\n\n", "\(layout): swipe deletes")
             for remaining in ["\n", ""] {
                 XCTAssertTrue(view.handleWritingKey(try writingKey(51, in: window)))
                 XCTAssertEqual(model.textBlocks.first?.plainText, "Hello" + remaining)
@@ -932,21 +1085,24 @@ import XCTest
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
             canvas.mouseDown(with: click)
             let editor = try XCTUnwrap(canvas.mathEditorForTesting, "A single click opens the equation")
-            for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { editor.isReady }
             XCTAssertTrue(editor.isReady)
-            await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+            await flush(editor)
             // The static preview keeps the equation's place until the field reports the source back.
-            for _ in 0..<240 where textView.editingEquationID != id { try await Task.sleep(for: .milliseconds(10)) }
+            try await waitUntil { textView.editingEquationID == id }
             XCTAssertEqual(textView.editingEquationID, id)
             let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
                 modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber,
                 context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
                 isARepeat: false, keyCode: 53))
             canvas.keyDown(with: escape)
-            for _ in 0..<80 where canvas.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+            try await waitUntil { canvas.mathEditorForTesting == nil }
             XCTAssertNil(canvas.mathEditorForTesting, "Escape must close directly without leaving an editing layer")
             XCTAssertNil(textView.editingEquationID)
-            XCTAssertTrue(window.firstResponder === canvas)
+            // Escape lands on the pointer tool, which in a document puts the caret back in the body (queued).
+            await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+            XCTAssertTrue(window.firstResponder === (layout == .document ? textView.textView : canvas),
+                          "\(layout): focus leaves the equation field")
             XCTAssertEqual(model.textBlocks.first?.plainText, #"\frac{ab}{cd}"#)
         }
     }
@@ -968,6 +1124,10 @@ import XCTest
         view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
         view.writingRightLimit = .greatestFiniteMagnitude
         XCTAssertTrue(view.isCursorLocked)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(window.isKeyWindow)
+        XCTAssertFalse(scroll.writingWindow.isVisible)
+        XCTAssertNil(scroll.writingWindow.parent)
 
         let slash = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
             modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
@@ -975,14 +1135,14 @@ import XCTest
         XCTAssertTrue(view.handleWritingKey(slash))
         let editor = try XCTUnwrap(view.mathEditorForTesting)
         XCTAssertTrue(view.isCursorLocked, "Creating a fraction must not reveal the system pointer")
-        for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+        try await waitUntil { editor.isReady }
         XCTAssertTrue(editor.isReady)
-        await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+        await flush(editor)
         view.insertMathSymbol(id: UUID(), latex: "ab", role: .body)
-        await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+        await flush(editor)
         view.navigateMathEquation("down")
         view.insertMathSymbol(id: UUID(), latex: "cd", role: .body)
-        await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+        await flush(editor)
         XCTAssertEqual(editor.latex, #"\frac{ab}{cd}"#)
         XCTAssertTrue(view.isCursorLocked, "Mounting and navigating math must keep the handwriting lock")
         let overlayPoint = CGPoint(x: editor.frame.midX, y: editor.frame.midY)
@@ -1001,6 +1161,7 @@ import XCTest
         view.penKeyMonitor.keyDown(keyCode: PenKeyMonitor.spaceKeyCode, isRepeat: false)
         XCTAssertTrue(view.isCursorLocked, "Resuming handwriting must re-hide and re-lock the pointer")
         XCTAssertTrue(view.hitTest(hitTestPoint) === view)
+        view.handleTouches([], timestamp: 1.9)  // the summoning finger has lifted
         view.handleTouches([TouchSample(id: AnyHashable(1), normalized: CGPoint(x: 0.5, y: 0.5))], timestamp: 2)
         XCTAssertTrue(view.tabletSource.isDrawing, "Trackpad input must still begin a handwriting stroke")
 
@@ -1008,7 +1169,7 @@ import XCTest
             modifierFlags: [], timestamp: 3, windowNumber: window.windowNumber,
             context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
         view.keyDown(with: escape)
-        for _ in 0..<80 where view.mathEditorForTesting != nil { try await Task.sleep(for: .milliseconds(25)) }
+        try await waitUntil { view.mathEditorForTesting == nil }
         XCTAssertNil(view.mathEditorForTesting)
         XCTAssertFalse(view.isCursorLocked, "Escape must restore the normal system cursor")
     }
@@ -1029,7 +1190,7 @@ import XCTest
         view.writingCell = LetterCell(margin: 100, top: 100, height: 32)
         view.writingRightLimit = .greatestFiniteMagnitude
         let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
-        let xClass = try XCTUnwrap(vocabulary.classes.first { $0.labels == ["x"] })
+        let xClass = try XCTUnwrap(vocabulary.classes.first { $0.labels.first == "x" })
         view.mathGlyphClassifier = MathGlyphClassifier(testClasses: [xClass], temperature: 1,
             decoderConfiguration: .init(lambda: 0, tauSub: 0.8, tauRev: 0.9, disabledLabels: [])) { _, _, _ in [40] }
         view.mathLineDecoderForTesting = MathLineDecoder(languageModel: try XCTUnwrap(MathLanguageModel.bundled),
@@ -1039,10 +1200,10 @@ import XCTest
                                      color: RGBA(r: 0, g: 0, b: 0, a: 1), width: 2)]
         view.commitPendingLetter(follow: false)
         let editor = try XCTUnwrap(view.mathEditorForTesting)
-        for _ in 0..<240 where !editor.isReady { try await Task.sleep(for: .milliseconds(25)) }
+        try await waitUntil { editor.isReady }
         XCTAssertTrue(editor.isReady)
         guard editor.isReady else { return }
-        await withCheckedContinuation { continuation in editor.flush { continuation.resume() } }
+        await flush(editor)
         let block = try XCTUnwrap(model.textBlocks.first)
         let equation = try XCTUnwrap(block.attributedString.attribute(.attachment, at: 0, effectiveRange: nil) as? EquationAttachment)
         XCTAssertEqual(equation.latex, "x")
@@ -1055,11 +1216,11 @@ import XCTest
         XCTAssertTrue(model.strokes.isEmpty)
         view.openEquationForTesting(equation.id)
         let reopened = try XCTUnwrap(view.mathEditorForTesting)
-        for _ in 0..<240 where !reopened.isReady { try await Task.sleep(for: .milliseconds(25)) }
+        try await waitUntil { reopened.isReady }
         XCTAssertTrue(reopened.isReady)
         guard reopened.isReady else { return }
         try await reopened.webView.evaluateJavaScript("const mf=document.getElementById('mf'); mf.position=mf.lastOffset; mf.insert('+1');")
-        await withCheckedContinuation { continuation in reopened.flush { continuation.resume() } }
+        await flush(reopened)
         XCTAssertEqual(model.textBlocks.first?.plainText, "x+1")
         model.undoManager.undo()
         XCTAssertEqual(model.textBlocks.first?.plainText, "x")

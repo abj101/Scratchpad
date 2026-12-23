@@ -31,7 +31,7 @@ struct SettingsView: View {
     @AppStorage("showToolbarShortcutLabels") private var showToolbarShortcutLabels = false
     @AppStorage("toolbarEdge") private var toolbarEdge = "left"
     @AppStorage("alwaysShowTools") private var alwaysShowTools = false
-    @AppStorage("alwaysShowBorder") private var alwaysShowBorder = false
+    @AppStorage("alwaysShowBorder") private var alwaysShowBorder = true
     @AppStorage(Summon.overFullScreenKey) private var showOverFullScreen = true
     @ObservedObject var appState: AppState
     @ObservedObject var settings: CanvasSettings
@@ -65,7 +65,12 @@ struct SettingsView: View {
             Form {
                 switch pane ?? .pen {
                 case .pen: penSection
-                case .write: writeSection
+                case .write:
+                    writeSection
+                    swipeSection("Two-finger swipes", WritingSwipe.twoFinger,
+                                 footer: "While writing, two-finger swipes replace scrolling. Set all four to Nothing to scroll instead.")
+                    swipeSection("Three-finger swipes", WritingSwipe.threeFinger,
+                                 footer: "macOS may use three-finger swipes for Mission Control and switching spaces. To keep them for writing, set those to four fingers in System Settings > Trackpad > More Gestures.")
                 case .text: textSection
                 case .notes: notesSection
                 }
@@ -96,13 +101,22 @@ struct SettingsView: View {
 
     private var writeSection: some View {
         Section {
+            Picker("Trackpad layout", selection: $settings.writingHand) {
+                ForEach(WritingHand.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .help("Right-handed: write at the bottom left, with Next and Close at the right. Left-handed is the mirror image. Centered: Next at the left, Close at the top right.")
             Picker("Writing area position", selection: $settings.writingPanelPlacement) {
                 ForEach(WritingPanelPlacement.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             .help("Left, Middle, and Right place the writing area at the bottom of the screen. Attached places it inside a large note or below a smaller note.")
             if InputMode.scribe.isAvailable {
-                Toggle("Convert handwriting to text", isOn: $settings.handwritingToText)
-                    .help("Handwriting to text")
+                Picker("Text formatting", selection: $settings.writingAssistance) {
+                    ForEach(WritingAssistance.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .help("Spaces only separates words and never changes what you wrote. Spaces and corrections also fixes capitals and spelling, and proofreads with Apple Intelligence when available. Off keeps recognized characters; use the trackpad space button.")
+                Toggle("Auto-capitalize", isOn: $settings.autoCapitalize)
+                    .help("With Spaces only: capitalize sentence starts, \u{201C}I\u{201D} and names")
+                    .disabled(settings.writingAssistance != .spaces)
                 Toggle("Use the general writing width", isOn: $settings.unifyScribeWidth)
                     .help("Scribe keeps the current pen width instead of applying a separate default")
                 LabeledContent("Default line width") {
@@ -126,6 +140,23 @@ struct SettingsView: View {
             Text("The whole trackpad maps to one letter, sized to the default font size. With conversion on, your writing is recognized and typed into a text block instead of staying as ink.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private func swipeSection(_ title: String, _ swipes: [WritingSwipe], footer: String) -> some View {
+        Section {
+            ForEach(swipes, id: \.self) { swipe in
+                Picker(swipe.directionName, selection: Binding(
+                    get: { settings.writingSwipes[swipe] ?? .none },
+                    set: { settings.writingSwipes[swipe] = $0 }
+                )) {
+                    ForEach(WritingAction.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+            }
+        } header: {
+            Text(title)
+        } footer: {
+            Text(footer).font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -154,8 +185,8 @@ struct SettingsView: View {
     private var notesSection: some View {
         Section {
             SummonShortcutRecorder()
-            Toggle("Show over full-screen apps", isOn: $showOverFullScreen)
-                .help("A summoned note appears on top of apps in full screen instead of switching Spaces")
+            Toggle("Show locked note over full-screen apps", isOn: $showOverFullScreen)
+                .help("A note locked in front (hold its title band or the summon shortcut) also appears on top of apps in full screen")
             Toggle("Show shortcut labels under tools", isOn: $showToolbarShortcutLabels)
                 .help("Show the key (1, 2, Q, W…) under each tool bar button")
             Picker("Toolbar placement", selection: $toolbarEdge) {
@@ -204,16 +235,15 @@ struct SettingsView: View {
             host.sizingOptions = []
             window.contentViewController = host
             window.setContentSize(NSSize(width: 640, height: 400))
-            window.center()
             return window
         }()
         self.window = window
         NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        Summon.openCompanion(window)
     }
 
     static func toggle(appState: AppState) {
-        if let window, window.isVisible { window.close() }
+        if let window, Summon.isShowing(window) { window.close() }
         else { show(appState: appState) }
     }
 }

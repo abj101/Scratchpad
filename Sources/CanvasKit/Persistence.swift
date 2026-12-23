@@ -598,10 +598,13 @@ public final class SettingsPersistence {
         if let v = raw("activation", as: PenActivation.self) { settings.activation = v }
         if let v = raw("writingPanelPlacement", as: WritingPanelPlacement.self) { settings.writingPanelPlacement = v }
         if defaults.object(forKey: key("showTextOptionsWhileEditing")) != nil { settings.showTextOptionsWhileEditing = defaults.bool(forKey: key("showTextOptionsWhileEditing")) }
-        if defaults.object(forKey: key("scribeSentencePolish2")) != nil { settings.scribeSentencePolish = defaults.bool(forKey: key("scribeSentencePolish2")) }
-        settings.scribeMath = defaults.bool(forKey: key("scribeMath"))
+        if let v = raw("writingAssistance", as: WritingAssistance.self) { settings.writingAssistance = v }
+        if let v = raw("writingHand", as: WritingHand.self) { settings.writingHand = v }
+        for (name, value) in defaults.dictionary(forKey: key("writingSwipes")) as? [String: String] ?? [:] {
+            if let swipe = WritingSwipe(rawValue: name), let action = WritingAction(rawValue: value) { settings.writingSwipes[swipe] = action }
+        }
+        settings.autoCapitalize = defaults.bool(forKey: key("autoCapitalize"))
         if defaults.object(forKey: key("autoCloseBrackets")) != nil { settings.autoCloseBrackets = defaults.bool(forKey: key("autoCloseBrackets")) }
-        if defaults.object(forKey: key("handwritingToText")) != nil { settings.handwritingToText = defaults.bool(forKey: key("handwritingToText")) }
         settings.$tool.dropFirst().sink { defaults.set($0.rawValue, forKey: key("tool")) }.store(in: &cancellables)
         settings.$color.dropFirst().sink {
             if let data = try? JSONEncoder().encode($0) { defaults.set(data, forKey: key("color")) }
@@ -624,10 +627,13 @@ public final class SettingsPersistence {
         settings.$activation.dropFirst().sink { defaults.set($0.rawValue, forKey: key("activation")) }.store(in: &cancellables)
         settings.$writingPanelPlacement.dropFirst().sink { defaults.set($0.rawValue, forKey: key("writingPanelPlacement")) }.store(in: &cancellables)
         settings.$showTextOptionsWhileEditing.dropFirst().sink { defaults.set($0, forKey: key("showTextOptionsWhileEditing")) }.store(in: &cancellables)
-        settings.$scribeSentencePolish.dropFirst().sink { defaults.set($0, forKey: key("scribeSentencePolish2")) }.store(in: &cancellables)
+        settings.$writingAssistance.dropFirst().sink { defaults.set($0.rawValue, forKey: key("writingAssistance")) }.store(in: &cancellables)
+        settings.$writingHand.dropFirst().sink { defaults.set($0.rawValue, forKey: key("writingHand")) }.store(in: &cancellables)
+        settings.$writingSwipes.dropFirst().sink { swipes in
+            defaults.set(Dictionary(uniqueKeysWithValues: swipes.map { ($0.key.rawValue, $0.value.rawValue) }), forKey: key("writingSwipes"))
+        }.store(in: &cancellables)
+        settings.$autoCapitalize.dropFirst().sink { defaults.set($0, forKey: key("autoCapitalize")) }.store(in: &cancellables)
         settings.$autoCloseBrackets.dropFirst().sink { defaults.set($0, forKey: key("autoCloseBrackets")) }.store(in: &cancellables)
-        settings.$scribeMath.dropFirst().sink { defaults.set($0, forKey: key("scribeMath")) }.store(in: &cancellables)
-        settings.$handwritingToText.dropFirst().sink { defaults.set($0, forKey: key("handwritingToText")) }.store(in: &cancellables)
         if let v = raw("defaultLayout", as: NoteLayout.self) { settings.defaultLayout = v }
         settings.$defaultLayout.dropFirst().sink { defaults.set($0.rawValue, forKey: key("defaultLayout")) }.store(in: &cancellables)
     }

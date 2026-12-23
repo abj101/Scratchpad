@@ -753,7 +753,7 @@ public final class CanvasSettings: ObservableObject {
         size.isFinite ? min(max(size, fontSizeRange.lowerBound), fontSizeRange.upperBound) : Double(TextFormatting.bodySize)
     }
     var defaultTextAttributes: [NSAttributedString.Key: Any] {
-        TextFormatting.defaultAttributes(fontSize: CGFloat(Self.canonicalFontSize(defaultFontSize)))
+        TextFormatting.defaultAttributes(fontSize: CGFloat(Self.canonicalFontSize(defaultFontSize)), color: color.nsColor)
     }
     /// Layout stamped onto new notes. Existing notes retain their own layout.
     @Published public var defaultLayout: NoteLayout = .document
@@ -774,15 +774,26 @@ public final class CanvasSettings: ObservableObject {
     }
     @Published public var eraserRadius: Double = 8
     @Published public var inputMode: InputMode = .pen
-    /// Write mode: recognize handwriting into text (Scribe) instead of leaving raw ink. Persisted.
+    /// Writing recognizes handwriting into text or math (Scribe) whenever a recognizer exists. Raw ink
+    /// into the note (Write) is only the fallback without one; tests turn this off to reach it.
     @Published public var handwritingToText: Bool = InputMode.scribe.isAvailable
-    /// Correct the last sentence with Foundation Models after Scribe phrases are added (on by default).
-    @Published public var scribeSentencePolish: Bool = true
+    /// How much recognized text is formatted. Persisted.
+    @Published public var writingAssistance: WritingAssistance = .spaces
+    /// Trackpad layout of the writing area and its buttons. Persisted.
+    @Published public var writingHand: WritingHand = .center
+    /// What two- and three-finger swipes do while writing. Persisted.
+    @Published public var writingSwipes: [WritingSwipe: WritingAction] = CanvasSettings.defaultWritingSwipes
+    public static let defaultWritingSwipes: [WritingSwipe: WritingAction] = [
+        .twoLeft: .delete, .twoRight: .space, .twoUp: .newLine, .twoDown: .toggleMath,
+        .threeLeft: .close, .threeRight: .close, .threeUp: .close, .threeDown: .close,
+    ]
+    /// "Spaces only" also capitalizes sentence starts, "I" and names. Persisted.
+    @Published public var autoCapitalize: Bool = false
     /// Text options bar: shown on demand from the tool bar, or automatically while editing text.
     @Published public var isTextOptionsOpen = false { didSet { if isTextOptionsOpen { toolMenu = nil } } }
     @Published public var showTextOptionsWhileEditing = false
     /// Scribe's math input: handwriting stays ink, written like Write mode, instead of
-    /// becoming text. Persisted.
+    /// becoming text. Always on; the text variant has no UI.
     @Published public var scribeMath: Bool = false
     /// Math: an opening bracket also inserts its closer; writing continues inside until an arrow key. Persisted.
     @Published public var autoCloseBrackets: Bool = true
@@ -828,8 +839,8 @@ public final class CanvasSettings: ObservableObject {
     @Published public var editingAlignment: NSTextAlignment = .natural
     /// Floating tool menu state. Not persisted.
     @Published public var toolMenu: FloatingToolMenu? { didSet { if toolMenu != nil { isTextOptionsOpen = false } } }
-    /// Paragraph-style dropdown under the formatting bar. Not persisted.
-    @Published public var isStyleMenuOpen = false
+    /// Whether the tool bar is showing on its edge; the writing area keeps room for it only then. Not persisted.
+    @Published public var isToolBarShown = false
     public var isToolMenuPresented: Bool { toolMenu != nil }
     public func toggleToolMenu(_ menu: FloatingToolMenu) {
         toolMenu = toolMenu == menu ? nil : menu
@@ -901,6 +912,9 @@ public final class CanvasSettings: ObservableObject {
             inputMode = .pen
             tool = .pointer
         } else {
+            // Writing takes over the pointer: close the color / width menus and text options first.
+            toolMenu = nil
+            isTextOptionsOpen = false
             inputMode = .scribe
         }
     }

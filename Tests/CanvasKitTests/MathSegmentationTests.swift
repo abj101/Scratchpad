@@ -1,7 +1,9 @@
-#if DEBUG
 import CoreGraphics
+import Foundation
 import XCTest
 @testable import CanvasKit
+
+#if DEBUG
 
 final class MathStrokeSegmenterTests: XCTestCase {
     private let color = RGBA(r: 0.2, g: 0.4, b: 0.8, a: 1)
@@ -92,7 +94,7 @@ final class MathStrokeSegmentationCommitTests: XCTestCase {
                                                          lambda: 0, tauSub: 0.8, tauRev: 0.9)
         let vocabulary = try XCTUnwrap(MathVocabulary.bundled)
         let labels = ["2", "x", "π", "5", "7"]
-        let classes = try labels.map { label in try XCTUnwrap(vocabulary.classes.first { $0.labels == [label] }) }
+        let classes = try labels.map { label in try XCTUnwrap(vocabulary.classes.first { $0.labels.first == label }) }
             .sorted { $0.id < $1.id }
         // Wide inks (more than ~14 wide) read as the wrong merged glyph; narrow ones as expected.
         view.mathGlyphClassifier = MathGlyphClassifier(testClasses: classes, temperature: 1,
@@ -134,11 +136,6 @@ final class MathStrokeSegmentationCommitTests: XCTestCase {
     }
 }
 #endif
-
-import CoreGraphics
-import Foundation
-import XCTest
-@testable import CanvasKit
 
 final class CleanGlyphsTests: XCTestCase {
     private struct Vocabulary: Decodable {
@@ -370,9 +367,6 @@ final class CleanGlyphsTests: XCTestCase {
     }
 }
 
-import XCTest
-@testable import CanvasKit
-
 final class GlyphRasterTests: XCTestCase {
     private struct FixtureManifest: Decodable {
         let fixtures: [Fixture]
@@ -424,9 +418,6 @@ final class GlyphRasterTests: XCTestCase {
         XCTAssertEqual(GlyphRaster.rasterize([dot]).filter { $0 == 0 }.count, 4)
     }
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class GlyphSequenceTests: XCTestCase {
     private struct FixtureManifest: Decodable {
@@ -529,9 +520,6 @@ final class GlyphSequenceTests: XCTestCase {
         }, color: .black, width: 1)
     }
 }
-
-import XCTest
-@testable import CanvasKit
 
 final class MathInkTidyTests: XCTestCase {
     private let acc: CGFloat = 1e-6
