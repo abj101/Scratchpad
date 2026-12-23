@@ -6,6 +6,8 @@ A native macOS notes app that lets you write by hand on your Mac's trackpad.
 [![Latest release](https://img.shields.io/github/v/release/abj101/Scratchpad)](https://github.com/abj101/Scratchpad/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+<img src="docs/screenshot.png" alt="A Scratchpad note with typed text above a hand-drawn graph of projectile motion" width="600">
+
 - **Handwriting to text.** Write letters on the trackpad and they become typed text.
 - **Handwritten math.** Write an equation and get an editable one (experimental).
 - **Ink and text together.** Draw anywhere in a scrolling document or on an infinite canvas.

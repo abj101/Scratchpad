@@ -44,7 +44,7 @@ By contributing, you agree that your contributions are licensed under the [MIT L
 
 ## Releasing (maintainers)
 
-1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `project.yml`, commit, and push to `main`.
+1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`, commit, and push to `main`.
 2. Run `scripts/release.sh`, then unzip the result and check that it opens.
 3. Publish it, replacing `X.Y` with the version:
 
